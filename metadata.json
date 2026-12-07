@@ -1,0 +1,6 @@
+{
+  "name": "BWSSB Home Assistant Studio",
+  "description": "Home Assistant custom integration builder, live portal probe, and water bill & consumption monitor for BWSSB Bengaluru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
