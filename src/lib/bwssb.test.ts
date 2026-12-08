@@ -14,7 +14,110 @@ import {
   generateIntegrationFiles,
   generateLovelaceYaml,
   generateAutomationYaml,
+  generateScriptsYaml,
+  generateReadmeMarkdown,
 } from './haTemplates';
+
+test('generateIntegrationFiles builds multi-account bundle with README, examples, and icons', () => {
+  const files = generateIntegrationFiles({
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
+    scanIntervalHours: 12,
+    highUsageThresholdKl: 40,
+    entityPrefix: 'bwssb_home',
+    dueReminderDays: 4,
+    notifyService: 'notify.mobile_app_pixel',
+  });
+
+  assert.equal(files.length, 18);
+  const manifest = files.find((f) => f.path === 'custom_components/bwssb/manifest.json');
+  assert.ok(manifest);
+  const parsedManifest = JSON.parse(manifest.content);
+  assert.equal(parsedManifest.domain, 'bwssb');
+  assert.equal(parsedManifest.config_flow, true);
+
+  const constPy = files.find((f) => f.path === 'custom_components/bwssb/const.py');
+  assert.ok(constPy?.content.includes('CONF_RR_NUMBERS = "rr_numbers"'));
+  assert.ok(!constPy?.content.includes('DEFAULT_RR_NUMBER'));
+  assert.ok(constPy?.content.includes('DEFAULT_SCAN_INTERVAL_HOURS = 12'));
+
+  const iconsFile = files.find((f) => f.path === 'custom_components/bwssb/icons.json');
+  assert.ok(iconsFile);
+  const parsedIcons = JSON.parse(iconsFile.content);
+  assert.equal(parsedIcons.entity.sensor.meter_reading.default, 'mdi:water-meter');
+  assert.equal(parsedIcons.entity.binary_sensor.high_usage_alert.state.on, 'mdi:pipe-leak');
+  assert.equal(parsedIcons.services.refresh_bill.service, 'mdi:water-sync');
+
+  const brandSvg = files.find((f) => f.path === 'custom_components/bwssb/brand/icon.svg');
+  assert.ok(brandSvg?.content.includes('<svg'));
+
+  const configFlowPy = files.find((f) => f.path === 'custom_components/bwssb/config_flow.py');
+  assert.ok(configFlowPy?.content.includes('_parse_rr_numbers'));
+  assert.ok(configFlowPy?.content.includes('vol.Required(CONF_RR_NUMBERS, default="")'));
+  assert.ok(configFlowPy?.content.includes('async_fetch_accounts'));
+  assert.ok(configFlowPy?.content.includes('BwssbOptionsFlowHandler'));
+
+  const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
+  assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
+  assert.ok(sensorPy?.content.includes('translation_key="meter_reading"'));
+
+  const automationsFile = files.find((f) => f.path === 'examples/automations.yaml');
+  assert.ok(automationsFile?.content.includes('bwssb_overdue_escalation'));
+  assert.ok(automationsFile?.content.includes('bwssb_weekly_sunday_digest'));
+
+  const lovelace = generateLovelaceYaml({
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
+    scanIntervalHours: 12,
+    highUsageThresholdKl: 40,
+    entityPrefix: 'bwssb_home',
+    dueReminderDays: 4,
+    notifyService: 'notify.mobile_app_pixel',
+  });
+  assert.ok(lovelace.includes('sensor.bwssb_home_n_353449_meter_reading'));
+  assert.ok(lovelace.includes('sensor.bwssb_home_e448219_meter_reading'));
+
+  const automation = generateAutomationYaml({
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
+    scanIntervalHours: 12,
+    highUsageThresholdKl: 40,
+    entityPrefix: 'bwssb_home',
+    dueReminderDays: 4,
+    notifyService: 'notify.mobile_app_pixel',
+  });
+  assert.ok(automation.includes('service: notify.mobile_app_pixel'));
+  assert.ok(automation.includes('binary_sensor.bwssb_home_n_353449_high_usage_alert'));
+  assert.ok(automation.includes('binary_sensor.bwssb_home_e448219_high_usage_alert'));
+
+  const scripts = generateScriptsYaml({
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
+    scanIntervalHours: 12,
+    highUsageThresholdKl: 40,
+    entityPrefix: 'bwssb_home',
+    dueReminderDays: 4,
+    notifyService: 'notify.mobile_app_pixel',
+  });
+  assert.ok(scripts.includes('bwssb_refresh_all_accounts'));
+
+  const readme = generateReadmeMarkdown({
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
+    scanIntervalHours: 12,
+    highUsageThresholdKl: 40,
+    entityPrefix: 'bwssb_home',
+    dueReminderDays: 4,
+    notifyService: 'notify.mobile_app_pixel',
+  });
+  assert.ok(readme.includes('custom_components/bwssb/brand/icon.png'));
+  assert.ok(readme.includes('examples/automations.yaml'));
+});
 
 test('validateRrNumber accepts valid BWSSB formats including hyphenated N-353449', () => {
   const res1 = validateRrNumber('  e448219 ');
@@ -150,68 +253,6 @@ test('mapBillToHaEntities generates Energy Dashboard compatible meter sensor and
 
   const spikeSensor = entities.find((e) => e.entity_id === 'binary_sensor.bwssb_cafe_high_usage_alert');
   assert.equal(spikeSensor?.state, 'on');
-});
-
-test('generateIntegrationFiles builds multi-account post-install custom_components/bwssb bundle', () => {
-  const files = generateIntegrationFiles({
-    rrNumber: 'N-353449',
-    accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
-    scanIntervalHours: 12,
-    highUsageThresholdKl: 40,
-    entityPrefix: 'bwssb_home',
-    dueReminderDays: 4,
-    notifyService: 'notify.mobile_app_pixel',
-  });
-
-  assert.equal(files.length, 13);
-  const manifest = files.find((f) => f.path === 'custom_components/bwssb/manifest.json');
-  assert.ok(manifest);
-  const parsedManifest = JSON.parse(manifest.content);
-  assert.equal(parsedManifest.domain, 'bwssb');
-  assert.equal(parsedManifest.config_flow, true);
-
-  const constPy = files.find((f) => f.path === 'custom_components/bwssb/const.py');
-  assert.ok(constPy?.content.includes('CONF_RR_NUMBERS = "rr_numbers"'));
-  assert.ok(!constPy?.content.includes('DEFAULT_RR_NUMBER'));
-  assert.ok(constPy?.content.includes('DEFAULT_SCAN_INTERVAL_HOURS = 12'));
-
-  const configFlowPy = files.find((f) => f.path === 'custom_components/bwssb/config_flow.py');
-  assert.ok(configFlowPy?.content.includes('_parse_rr_numbers'));
-  assert.ok(configFlowPy?.content.includes('vol.Required(CONF_RR_NUMBERS, default="")'));
-  assert.ok(configFlowPy?.content.includes('async_fetch_accounts'));
-  assert.ok(configFlowPy?.content.includes('BwssbOptionsFlowHandler'));
-
-  const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
-  assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
-  assert.ok(sensorPy?.content.includes('self.coordinator.data.get(self._rr_number)'));
-
-  const lovelace = generateLovelaceYaml({
-    rrNumber: 'N-353449',
-    accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
-    scanIntervalHours: 12,
-    highUsageThresholdKl: 40,
-    entityPrefix: 'bwssb_home',
-    dueReminderDays: 4,
-    notifyService: 'notify.mobile_app_pixel',
-  });
-  assert.ok(lovelace.includes('sensor.bwssb_home_n_353449_meter_reading'));
-  assert.ok(lovelace.includes('sensor.bwssb_home_e448219_meter_reading'));
-
-  const automation = generateAutomationYaml({
-    rrNumber: 'N-353449',
-    accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
-    scanIntervalHours: 12,
-    highUsageThresholdKl: 40,
-    entityPrefix: 'bwssb_home',
-    dueReminderDays: 4,
-    notifyService: 'notify.mobile_app_pixel',
-  });
-  assert.ok(automation.includes('service: notify.mobile_app_pixel'));
-  assert.ok(automation.includes('binary_sensor.bwssb_home_n_353449_high_usage_alert'));
-  assert.ok(automation.includes('binary_sensor.bwssb_home_e448219_high_usage_alert'));
 });
 
 test('mapBillToHaEntities supports accountScoped prefix for multi-account HA devices', () => {

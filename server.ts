@@ -461,6 +461,20 @@ async function startServer() {
       zip.file(file.path, file.content);
     }
 
+    const icon256Path = path.resolve(__dirname, 'src', 'assets', 'images', 'bwssb_icon_256.png');
+    const icon512Path = path.resolve(__dirname, 'src', 'assets', 'images', 'bwssb_icon_512.png');
+    if (fs.existsSync(icon256Path)) {
+      const icon256Buf = fs.readFileSync(icon256Path);
+      zip.file('custom_components/bwssb/brand/icon.png', icon256Buf);
+      zip.file('assets/icon.png', icon256Buf);
+    }
+    if (fs.existsSync(icon512Path)) {
+      const icon512Buf = fs.readFileSync(icon512Path);
+      zip.file('custom_components/bwssb/brand/icon@2x.png', icon512Buf);
+      zip.file('custom_components/bwssb/brand/logo.png', icon512Buf);
+      zip.file('assets/logo.png', icon512Buf);
+    }
+
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(

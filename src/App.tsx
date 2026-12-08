@@ -12,7 +12,7 @@ type NavSection = 'overview' | 'files' | 'yaml' | 'testbed';
 const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'files', label: 'Integration Files' },
-  { id: 'yaml', label: 'YAML & Alerts' },
+  { id: 'yaml', label: 'Examples & Docs' },
   { id: 'testbed', label: 'Portal Testbed' },
 ];
 
@@ -97,13 +97,18 @@ export default function App() {
       {/* 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+          {/* Zone 1: Single-line Brand Wordmark + Icon */}
           <button
             type="button"
             onClick={() => navigateTo('overview')}
-            className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded"
+            className="inline-flex items-center gap-2 font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded"
           >
-            BWSSB Studio
+            <img
+              src="/src/assets/images/bwssb_icon_256.png"
+              alt=""
+              className="h-6 w-6 object-contain shrink-0"
+            />
+            <span>BWSSB Studio</span>
           </button>
 
           {/* Zone 2: Clean single-line text nav links */}

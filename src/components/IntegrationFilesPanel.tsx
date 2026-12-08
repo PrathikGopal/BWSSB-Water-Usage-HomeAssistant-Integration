@@ -75,14 +75,23 @@ export function IntegrationFilesPanel({
       {/* Post-install multi-account settings */}
       <section className="border border-slate-200 bg-white p-5 rounded-lg space-y-5">
         <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Post-Install Multi-Account Integration (custom_components/bwssb)
-            </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-3xl leading-relaxed">
-              No personal RR Numbers are hardcoded in the ZIP bundle. Install <span className="font-mono">custom_components/bwssb</span> first, then add one or multiple BWSSB Account IDs inside Home Assistant via{' '}
-              <strong>Settings → Devices &amp; Services → Add Integration</strong> (or click <strong>Configure</strong> later to add/remove accounts).
-            </p>
+          <div className="flex items-start gap-3.5">
+            <div className="hidden sm:flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5">
+              <img
+                src="/src/assets/images/bwssb_icon_256.png"
+                alt="BWSSB Home Assistant Integration Icon"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Post-Install Multi-Account Integration (custom_components/bwssb)
+              </h2>
+              <p className="text-xs text-slate-500 mt-1 max-w-3xl leading-relaxed">
+                No personal RR Numbers are hardcoded in the ZIP bundle. Install <span className="font-mono">custom_components/bwssb</span> first, then add one or multiple BWSSB Account IDs inside Home Assistant via{' '}
+                <strong>Settings → Devices &amp; Services → Add Integration</strong> (or click <strong>Configure</strong> later to add/remove accounts).
+              </p>
+            </div>
           </div>
           <button
             type="button"
