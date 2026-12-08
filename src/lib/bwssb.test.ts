@@ -36,6 +36,14 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const parsedManifest = JSON.parse(manifest.content);
   assert.equal(parsedManifest.domain, 'bwssb');
   assert.equal(parsedManifest.config_flow, true);
+  assert.deepEqual(parsedManifest.codeowners, ['@PrathikGopal']);
+  assert.ok(parsedManifest.documentation.includes('BWSSB-Water-Usage-HomeAssistant-Integration'));
+
+  const hacsFile = files.find((f) => f.path === 'hacs.json');
+  assert.ok(hacsFile);
+  const parsedHacs = JSON.parse(hacsFile.content);
+  assert.equal(parsedHacs.name, 'BWSSB Water Billing & Usage');
+  assert.equal(parsedHacs.render_readme, true);
 
   const constPy = files.find((f) => f.path === 'custom_components/bwssb/const.py');
   assert.ok(constPy?.content.includes('CONF_RR_NUMBERS = "rr_numbers"'));

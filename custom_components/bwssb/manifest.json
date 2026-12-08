@@ -1,0 +1,12 @@
+{
+  "domain": "bwssb",
+  "name": "BWSSB Water Billing & Usage",
+  "codeowners": ["@PrathikGopal"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
+  "requirements": ["aiohttp>=3.9.0", "beautifulsoup4>=4.12.0"],
+  "version": "1.1.0"
+}

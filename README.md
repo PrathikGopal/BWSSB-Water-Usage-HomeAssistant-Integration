@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/assets/images/bwssb_icon_256.png" alt="BWSSB Water Billing & Usage Icon" width="128" />
+  <img src="custom_components/bwssb/brand/icon.png" alt="BWSSB Water Billing & Usage Icon" width="128" />
 </p>
 
 <h1 align="center">BWSSB Water Billing & Usage for Home Assistant</h1>
@@ -34,7 +34,7 @@
 
 ## Features
 
-- **Post-Install Multi-Account Setup via Add Integration**: The integration exports with **zero hardcoded RR Numbers**. Install `custom_components/bwssb` first, then configure one or multiple comma-separated Account IDs (e.g. `N-353449, E448219`) in **Settings → Devices & Services → + Add Integration**.
+- **Post-Install Multi-Account Setup via Add Integration**: Ships cleanly with **zero hardcoded RR Numbers**. Install `custom_components/bwssb` first, then configure one or multiple comma-separated Account IDs (e.g. `N-353449, E448219`) in **Settings → Devices & Services → + Add Integration**.
 - **Flexible Property Management**:
   - Add multiple comma-separated RR Numbers under one login (OWC Consumer Portal or BBPS Bridge), **or**
   - Run **+ Add Integration** again anytime to link extra homes or apartments with separate logins, **or**
@@ -46,7 +46,7 @@
 
 ## How Icons Are Added to Home Assistant
 
-When you export the integration bundle (`Download ZIP`) and install `custom_components/bwssb` in Home Assistant, icons are loaded automatically with zero extra setup:
+When you install `custom_components/bwssb` in Home Assistant, icons are loaded automatically with zero extra setup:
 
 | Bundled File | Purpose in Home Assistant |
 | :--- | :--- |
@@ -64,15 +64,18 @@ When you export the integration bundle (`Download ZIP`) and install `custom_comp
 
 ### Step 1: Install the Integration
 
-#### Option A: From Exported ZIP (Manual)
-1. Click **Download ZIP** in BWSSB Studio to generate `bwssb-home-assistant-integration.zip`.
-2. Copy `custom_components/bwssb/` from the ZIP into `/config/custom_components/bwssb/` on your Home Assistant host.
-3. Restart Home Assistant (**Settings → System → Restart**).
+#### Option A: Via HACS / Home Assistant Marketplace (Recommended)
+1. In Home Assistant, open **HACS → Integrations → ⋮ → Custom repositories** (or **Add from a GitHub link**).
+2. Enter the GitHub URL:
+   `https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration`
+3. Select Type / Category **Integration** and click **Add**.
+4. Open **BWSSB Water Billing & Usage** and click **Download**.
+5. Restart Home Assistant (**Settings → System → Restart**).
 
-#### Option B: Via HACS Custom Repository
-1. Push your exported `custom_components/bwssb/`, `hacs.json`, and `README.md` to a GitHub repository.
-2. In Home Assistant, go to **HACS → Integrations → ⋮ → Custom repositories**.
-3. Add your GitHub repository URL with category **Integration**, click **Download**, and restart Home Assistant.
+#### Option B: Manual Installation from Exported ZIP
+1. Click **Download ZIP** in BWSSB Studio to generate `bwssb-home-assistant-integration.zip`.
+2. Copy `custom_components/bwssb/` into `/config/custom_components/bwssb/` on your Home Assistant host.
+3. Restart Home Assistant (**Settings → System → Restart**).
 
 ### Step 2: Add Accounts via UI (**Add Integration**)
 

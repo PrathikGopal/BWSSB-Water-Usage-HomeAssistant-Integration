@@ -1,0 +1,51 @@
+{
+  "entity": {
+    "sensor": {
+      "current_bill": {
+        "default": "mdi:receipt-text-outline"
+      },
+      "water_consumption": {
+        "default": "mdi:water"
+      },
+      "meter_reading": {
+        "default": "mdi:water-meter"
+      },
+      "due_date": {
+        "default": "mdi:calendar-clock"
+      },
+      "water_charges": {
+        "default": "mdi:water-pump"
+      },
+      "sanitary_charges": {
+        "default": "mdi:pipe"
+      },
+      "arrears": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "last_payment": {
+        "default": "mdi:check-decagram-outline"
+      }
+    },
+    "binary_sensor": {
+      "bill_overdue": {
+        "default": "mdi:calendar-check-outline",
+        "state": {
+          "off": "mdi:calendar-check-outline",
+          "on": "mdi:receipt-text-remove"
+        }
+      },
+      "high_usage_alert": {
+        "default": "mdi:water-check-outline",
+        "state": {
+          "off": "mdi:water-check-outline",
+          "on": "mdi:pipe-leak"
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh_bill": {
+      "service": "mdi:water-sync"
+    }
+  }
+}

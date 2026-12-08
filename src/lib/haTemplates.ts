@@ -752,12 +752,12 @@ export function generateIntegrationFiles(opts: IntegrationConfigOptions): Integr
   const manifestJson = `{
   "domain": "bwssb",
   "name": "BWSSB Water Billing & Usage",
-  "codeowners": ["@bwssb-ha"],
+  "codeowners": ["@PrathikGopal"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/bwssb-ha/ha-bwssb-water",
+  "documentation": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/bwssb-ha/ha-bwssb-water/issues",
+  "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
   "requirements": ["aiohttp>=3.9.0", "beautifulsoup4>=4.12.0"],
   "version": "1.1.0"
 }
@@ -1937,7 +1937,6 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
 
   const hacsJson = `{
   "name": "BWSSB Water Billing & Usage",
-  "content_in_root": false,
   "render_readme": true,
   "homeassistant": "2024.2.0"
 }

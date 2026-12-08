@@ -1,0 +1,10 @@
+refresh_bill:
+  name: Refresh BWSSB Bill & Meter Readings
+  description: Force an immediate poll of BWSSB for a specific Account ID or all configured meters.
+  fields:
+    rr_number:
+      name: RR Number (Optional)
+      description: Specific BWSSB Account ID to refresh. Leave blank to refresh every configured account.
+      example: "N-353449"
+      selector:
+        text:

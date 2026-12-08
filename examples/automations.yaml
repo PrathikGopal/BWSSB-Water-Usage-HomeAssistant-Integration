@@ -1,0 +1,138 @@
+# Example Automations Pack for BWSSB Water Billing & Usage
+# Accounts covered: N-353449, E448219
+
+- id: bwssb_due_reminder_n_353449
+  alias: "BWSSB Bill Due Reminder (N-353449)"
+  description: "Notify 3 days before due date and on due day for BWSSB RR N-353449"
+  mode: single
+  trigger:
+    - platform: time
+      at: "09:00:00"
+  condition:
+    - condition: template
+      value_template: >
+        {% set due = strptime(states('sensor.bwssb_n_353449_due_date'), '%Y-%m-%d', none) %}
+        {% if due is not none and states('sensor.bwssb_n_353449_current_bill') | float(0) > 0 %}
+          {{ (due.date() - now().date()).days in [0, 3] }}
+        {% else %}
+          false
+        {% endif %}
+  action:
+    - service: notify.mobile_app_phone
+      data:
+        title: "BWSSB Water Bill Due (N-353449)"
+        message: >
+          Bill of ₹{{ states('sensor.bwssb_n_353449_current_bill') }} for RR N-353449
+          ({{ states('sensor.bwssb_n_353449_water_consumption') }} L) is due on {{ states('sensor.bwssb_n_353449_due_date') }}.
+        data:
+          notification_icon: mdi:receipt-text-outline
+          actions:
+            - action: URI
+              title: Pay via Sajala
+              uri: https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx
+
+- id: bwssb_due_reminder_e448219
+  alias: "BWSSB Bill Due Reminder (E448219)"
+  description: "Notify 3 days before due date and on due day for BWSSB RR E448219"
+  mode: single
+  trigger:
+    - platform: time
+      at: "09:00:00"
+  condition:
+    - condition: template
+      value_template: >
+        {% set due = strptime(states('sensor.bwssb_e448219_due_date'), '%Y-%m-%d', none) %}
+        {% if due is not none and states('sensor.bwssb_e448219_current_bill') | float(0) > 0 %}
+          {{ (due.date() - now().date()).days in [0, 3] }}
+        {% else %}
+          false
+        {% endif %}
+  action:
+    - service: notify.mobile_app_phone
+      data:
+        title: "BWSSB Water Bill Due (E448219)"
+        message: >
+          Bill of ₹{{ states('sensor.bwssb_e448219_current_bill') }} for RR E448219
+          ({{ states('sensor.bwssb_e448219_water_consumption') }} L) is due on {{ states('sensor.bwssb_e448219_due_date') }}.
+        data:
+          notification_icon: mdi:receipt-text-outline
+          actions:
+            - action: URI
+              title: Pay via Sajala
+              uri: https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx
+
+- id: bwssb_overdue_escalation
+  alias: "BWSSB Overdue Bill Escalation Alert"
+  description: "Create a persistent Home Assistant banner and mobile alert if any BWSSB bill becomes overdue"
+  mode: parallel
+  trigger:
+    - platform: state
+      entity_id:
+    - binary_sensor.bwssb_n_353449_bill_overdue
+    - binary_sensor.bwssb_e448219_bill_overdue
+      to: "on"
+  action:
+    - service: persistent_notification.create
+      data:
+        notification_id: "bwssb_overdue_{{ trigger.entity_id }}"
+        title: "BWSSB Water Bill Overdue"
+        message: >
+          {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }} is marked overdue.
+          Please clear payment to avoid late interest charges.
+    - service: notify.mobile_app_phone
+      data:
+        title: "Overdue BWSSB Bill Alert"
+        message: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }} requires payment."
+        data:
+          notification_icon: mdi:receipt-text-remove
+
+- id: bwssb_high_water_usage_leak_alert
+  alias: "BWSSB High Water Consumption / Leak Alert"
+  description: "Alert when monthly consumption crosses 35 kL on any BWSSB meter"
+  mode: parallel
+  trigger:
+    - platform: state
+      entity_id:
+    - binary_sensor.bwssb_n_353449_high_usage_alert
+    - binary_sensor.bwssb_e448219_high_usage_alert
+      to: "on"
+  action:
+    - service: notify.mobile_app_phone
+      data:
+        title: "High BWSSB Water Consumption Detected"
+        message: >
+          {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }} exceeded
+          35 kL. Check overhead tank float valves and underground sump lines.
+        data:
+          notification_icon: mdi:pipe-leak
+
+- id: bwssb_weekly_sunday_digest
+  alias: "BWSSB Weekly Sunday Water & Bill Digest"
+  description: "Send a consolidated Sunday evening summary of all configured BWSSB Account IDs"
+  mode: single
+  trigger:
+    - platform: time
+      at: "19:30:00"
+  condition:
+    - condition: time
+      weekday:
+        - sun
+  action:
+    - service: notify.mobile_app_phone
+      data:
+        title: "BWSSB Weekly Water & Bill Summary"
+        message: |
+          • N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} due {{ states('sensor.bwssb_n_353449_due_date') }} | Meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³
+          • E448219: ₹{{ states('sensor.bwssb_e448219_current_bill') }} due {{ states('sensor.bwssb_e448219_due_date') }} | Meter {{ states('sensor.bwssb_e448219_meter_reading') }} m³
+        data:
+          notification_icon: mdi:water-meter
+
+- id: bwssb_daily_portal_sync
+  alias: "BWSSB Morning Portal Refresh"
+  description: "Trigger bwssb.refresh_bill every morning at 06:30 to fetch fresh bills and meter readings"
+  mode: single
+  trigger:
+    - platform: time
+      at: "06:30:00"
+  action:
+    - service: bwssb.refresh_bill

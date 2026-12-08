@@ -1,0 +1,18 @@
+# Helper scripts for Lovelace buttons and voice assistants (examples/scripts.yaml)
+
+bwssb_refresh_all_accounts:
+  alias: "BWSSB: Refresh All Water Accounts"
+  icon: mdi:water-sync
+  sequence:
+    - service: bwssb.refresh_bill
+
+bwssb_send_bill_digest_now:
+  alias: "BWSSB: Send Bill & Meter Digest to Phone"
+  icon: mdi:message-badge-outline
+  sequence:
+    - service: notify.mobile_app_phone
+      data:
+        title: "BWSSB Current Bills & Meter Readings"
+        message: |
+          N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} ({{ states('sensor.bwssb_n_353449_water_consumption') }} L, meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³)
+          E448219: ₹{{ states('sensor.bwssb_e448219_current_bill') }} ({{ states('sensor.bwssb_e448219_water_consumption') }} L, meter {{ states('sensor.bwssb_e448219_meter_reading') }} m³)
