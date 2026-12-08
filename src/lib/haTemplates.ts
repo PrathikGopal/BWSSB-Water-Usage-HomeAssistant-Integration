@@ -825,6 +825,10 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
     """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
     ctx = ssl.create_default_context()
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
+    try:
+        ctx.set_ciphers("DEFAULT@SECLEVEL=1")
+    except ssl.SSLError:
+        pass
     return ctx
 
 
@@ -1090,7 +1094,17 @@ class BwssbApiClient:
                     break
 
             payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
-            payload[submit_field or "ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
+            if submit_field:
+                payload[submit_field] = submit_val
+            else:
+                postback = soup.select_one("a[href*='__doPostBack']")
+                href = postback.get("href", "") if postback else ""
+                m = re.search(r"__doPostBack\\(([^,)]+)", href)
+                if m:
+                    payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
+                    payload.setdefault("__EVENTARGUMENT", "")
+                else:
+                    payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
 
             post_headers = {
                 **headers,
@@ -1321,6 +1335,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -1347,6 +1362,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _is_valid_rr(rr_number: str) -> bool:
@@ -1390,11 +1407,14 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         try:
             await client.async_fetch_accounts(rr_numbers)
-        except BwssbOtpError:
+        except BwssbOtpError as err:
+            _LOGGER.warning("BWSSB setup blocked by OTP verification: %s", err)
             errors["base"] = "otp_required"
-        except BwssbAuthError:
+        except BwssbAuthError as err:
+            _LOGGER.warning("BWSSB bridge auth failed: %s", err)
             errors["base"] = "invalid_auth"
-        except BwssbApiError:
+        except BwssbApiError as err:
+            _LOGGER.warning("BWSSB setup connection failed: %s", err)
             errors["base"] = "cannot_connect"
         return errors
 

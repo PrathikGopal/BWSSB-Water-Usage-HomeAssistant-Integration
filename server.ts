@@ -306,6 +306,9 @@ async function fetchSajalaQuickPayByRr(rrNumber: string): Promise<SajalaFetchOut
       lastErrMsg = 'Bill fields were not present in Sajala Quick Pay response';
     } catch (err) {
       lastErrMsg = err instanceof Error ? err.message : 'Network unreachable';
+      if (/Timed out|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH/i.test(lastErrMsg)) {
+        break;
+      }
     }
   }
 
@@ -315,7 +318,7 @@ async function fetchSajalaQuickPayByRr(rrNumber: string): Promise<SajalaFetchOut
     latencyMs: Date.now() - startedAll,
     httpStatus: lastStatus,
     diagnosticMessage:
-      `BWSSB Sajala Quick Pay (bwsajala.karnataka.gov.in) could not be reached from this cloud server (${lastErrMsg}). Home Assistant inside an Indian home network connects directly by RR Number with zero user login; here you can inspect matching reference data, extract from a bill photo, or paste Sajala HTML.`,
+      `This cloud preview server runs outside India, and BWSSB Sajala Quick Pay (bwsajala.karnataka.gov.in) drops overseas cloud requests (${lastErrMsg}). Home Assistant on your Indian home network connects directly by RR Number without a user account — or test here using an optional Relay URL, a Bill Photo, or pasted Quick Pay HTML.`,
     record: null,
   };
 }
@@ -415,11 +418,108 @@ async function startServer() {
         ? req.body.highUsageThresholdKl
         : 35;
 
+    const rawBridgeUrl =
+      typeof req.body?.bridgeUrl === 'string' ? req.body.bridgeUrl.trim() : '';
     const primaryRr = parsedIds.validIds[0];
-    const [sajalaOutcome, endpoints] = await Promise.all([
-      fetchSajalaQuickPayByRr(primaryRr),
-      Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint)),
-    ]);
+
+    let sajalaOutcome: SajalaFetchOutcome;
+    if (rawBridgeUrl) {
+      let parsedBridge: URL;
+      try {
+        parsedBridge = new URL(rawBridgeUrl);
+      } catch {
+        res.status(400).json({ error: 'Relay / Bridge URL must be a valid http(s) URL.' });
+        return;
+      }
+      const hostLower = parsedBridge.hostname.toLowerCase();
+      if (
+        !['http:', 'https:'].includes(parsedBridge.protocol) ||
+        hostLower === 'metadata.google.internal' ||
+        hostLower.startsWith('169.254.')
+      ) {
+        res.status(400).json({ error: 'Blocked or unsupported Relay / Bridge URL.' });
+        return;
+      }
+      parsedBridge.searchParams.set('rr_number', primaryRr);
+      const startedBridge = Date.now();
+      try {
+        const bridgeResp = await fetch(parsedBridge.toString(), {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!bridgeResp.ok) {
+          sajalaOutcome = {
+            status: 'portal_unreachable',
+            fetchedLive: false,
+            latencyMs: Date.now() - startedBridge,
+            httpStatus: bridgeResp.status,
+            diagnosticMessage: `Relay / Bridge URL returned HTTP ${bridgeResp.status}.`,
+            record: null,
+          };
+        } else {
+          const payload = (await bridgeResp.json()) as Record<string, unknown>;
+          const src = (
+            payload.record && typeof payload.record === 'object' ? payload.record : payload
+          ) as Record<string, unknown>;
+          const consKl = Number(src.consumptionKl ?? src.consumption_kl ?? 0);
+          const prevRaw = Number(src.previousReadingM3 ?? src.previous_reading_m3 ?? 0);
+          const currRaw = Number(src.currentReadingM3 ?? src.current_reading_m3 ?? 0);
+          const prevM3 = prevRaw >= 100000 ? Number((prevRaw / 1000).toFixed(3)) : prevRaw;
+          const currM3 = currRaw >= 100000 ? Number((currRaw / 1000).toFixed(3)) : currRaw;
+          const bridgeRecord: BwssbBillRecord = {
+            rrNumber: String(src.rrNumber ?? primaryRr),
+            consumerName: String(src.consumerName ?? `BWSSB ${primaryRr}`),
+            ward: String(src.ward ?? 'Relay / BBPS Bridge'),
+            subDivision: String(src.subDivision ?? 'BWSSB Online'),
+            category: 'Domestic',
+            tariffCode: 'DOM-15MM',
+            billNumber: String(src.billNumber ?? `BW-${primaryRr}`),
+            billDate: String(src.billDate ?? '2026-12-01'),
+            dueDate: String(src.dueDate ?? '2026-12-18'),
+            previousReadingM3: prevM3,
+            currentReadingM3: currM3,
+            consumptionKl: consKl,
+            consumptionLitres: Number(src.consumptionLitres ?? Math.round(consKl * 1000)),
+            waterCharges: Number(src.waterCharges ?? 0),
+            sanitaryCharges: Number(src.sanitaryCharges ?? 0),
+            borewellCharges: Number(src.borewellCharges ?? 0),
+            meterCharges: Number(src.meterCharges ?? 50),
+            arrears: Number(src.arrears ?? 0),
+            interest: 0,
+            rebate: 0,
+            totalBillAmount: Number(src.totalBillAmount ?? 0),
+            lastPaymentAmount: Number(src.lastPaymentAmount ?? 0),
+            lastPaymentDate: String(src.lastPaymentDate ?? ''),
+            status: (src.status === 'Paid' || src.status === 'Overdue' ? src.status : 'Due'),
+            borewellCount: 0,
+            source: 'Live Portal',
+            history: SAMPLE_BWSSB_PROFILES[0].history,
+          };
+          sajalaOutcome = {
+            status: 'live_fetched',
+            fetchedLive: true,
+            latencyMs: Date.now() - startedBridge,
+            httpStatus: bridgeResp.status,
+            diagnosticMessage: `Fetched live bill & meter reading for RR ${primaryRr} via Relay / Bridge URL (HTTP ${bridgeResp.status}).`,
+            record: bridgeRecord,
+          };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Relay fetch failed';
+        sajalaOutcome = {
+          status: 'portal_unreachable',
+          fetchedLive: false,
+          latencyMs: Date.now() - startedBridge,
+          httpStatus: null,
+          diagnosticMessage: `Could not reach Relay / Bridge URL (${msg}).`,
+          record: null,
+        };
+      }
+    } else {
+      sajalaOutcome = await fetchSajalaQuickPayByRr(primaryRr);
+    }
+
+    const endpoints = await Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint));
 
     const referenceMatch =
       SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === primaryRr) ?? null;

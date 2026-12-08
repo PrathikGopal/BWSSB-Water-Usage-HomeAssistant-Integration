@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -28,6 +29,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _is_valid_rr(rr_number: str) -> bool:
@@ -71,11 +74,14 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         try:
             await client.async_fetch_accounts(rr_numbers)
-        except BwssbOtpError:
+        except BwssbOtpError as err:
+            _LOGGER.warning("BWSSB setup blocked by OTP verification: %s", err)
             errors["base"] = "otp_required"
-        except BwssbAuthError:
+        except BwssbAuthError as err:
+            _LOGGER.warning("BWSSB bridge auth failed: %s", err)
             errors["base"] = "invalid_auth"
-        except BwssbApiError:
+        except BwssbApiError as err:
+            _LOGGER.warning("BWSSB setup connection failed: %s", err)
             errors["base"] = "cannot_connect"
         return errors
 

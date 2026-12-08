@@ -26,6 +26,10 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
     """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
     ctx = ssl.create_default_context()
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
+    try:
+        ctx.set_ciphers("DEFAULT@SECLEVEL=1")
+    except ssl.SSLError:
+        pass
     return ctx
 
 
@@ -291,7 +295,17 @@ class BwssbApiClient:
                     break
 
             payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
-            payload[submit_field or "ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
+            if submit_field:
+                payload[submit_field] = submit_val
+            else:
+                postback = soup.select_one("a[href*='__doPostBack']")
+                href = postback.get("href", "") if postback else ""
+                m = re.search(r"__doPostBack\(([^,)]+)", href)
+                if m:
+                    payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
+                    payload.setdefault("__EVENTARGUMENT", "")
+                else:
+                    payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
 
             post_headers = {
                 **headers,

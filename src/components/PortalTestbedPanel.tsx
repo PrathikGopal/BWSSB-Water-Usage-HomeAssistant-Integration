@@ -33,6 +33,7 @@ export function PortalTestbedPanel({
   onApplyRecord,
 }: PortalTestbedPanelProps) {
   const [rrInput, setRrInput] = useState(`${defaultRrNumber}, E448219`);
+  const [bridgeUrl, setBridgeUrl] = useState('');
   const [probeError, setProbeError] = useState<string | null>(null);
   const [isProbing, setIsProbing] = useState(false);
   const [probeEndpoints, setProbeEndpoints] = useState<ProbeEndpointResult[] | null>(null);
@@ -139,6 +140,7 @@ export function PortalTestbedPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           rrNumbers: parsedIds.validIds,
+          bridgeUrl: bridgeUrl.trim() || undefined,
           entityPrefix,
           highUsageThresholdKl,
         }),
@@ -332,8 +334,8 @@ export function PortalTestbedPanel({
           </p>
         </div>
 
-        <form onSubmit={handleProbe} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="flex-1 max-w-md">
+        <form onSubmit={handleProbe} className="grid grid-cols-1 gap-3 lg:grid-cols-12 items-end">
+          <div className="lg:col-span-5">
             <label htmlFor="probe-rr-input" className="block text-xs font-medium text-slate-700 mb-1">
               BWSSB Account ID / RR Number(s)
             </label>
@@ -347,14 +349,30 @@ export function PortalTestbedPanel({
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={isProbing}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Globe className="h-3.5 w-3.5" />
-            <span>{isProbing ? 'Fetching by RR...' : 'Fetch Bill & Probe Portals'}</span>
-          </button>
+          <div className="lg:col-span-4">
+            <label htmlFor="probe-bridge-input" className="block text-xs font-medium text-slate-700 mb-1">
+              Optional Relay / BBPS JSON URL
+            </label>
+            <input
+              id="probe-bridge-input"
+              type="url"
+              value={bridgeUrl}
+              onChange={(e) => setBridgeUrl(e.target.value)}
+              placeholder="https://your-relay.example.com/bwssb"
+              className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <button
+              type="submit"
+              disabled={isProbing}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{isProbing ? 'Fetching by RR...' : 'Fetch Bill & Probe Portals'}</span>
+            </button>
+          </div>
         </form>
 
         {probeError && (
@@ -367,18 +385,30 @@ export function PortalTestbedPanel({
           <div className="mt-5 overflow-x-auto border-t border-slate-200 pt-4 space-y-5">
             {probeDiagnostic && (
               <div
-                className={`rounded-md border p-3 text-xs ${
+                className={`rounded-md border p-3.5 text-xs ${
                   probeDiagnostic.fetchedLive
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                     : 'border-amber-200 bg-amber-50 text-amber-950'
                 }`}
               >
-                <div className="font-semibold">
-                  {probeDiagnostic.fetchedLive
-                    ? 'Live Sajala Quick Pay response parsed successfully'
-                    : probeDiagnostic.status === 'otp_required'
-                    ? 'Live Sajala Quick Pay requested OTP verification'
-                    : 'Direct portal lookup blocked / timed out from cloud host'}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    {probeDiagnostic.fetchedLive
+                      ? 'Live Sajala / Relay response parsed successfully'
+                      : probeDiagnostic.status === 'otp_required'
+                      ? 'Live Sajala Quick Pay requested OTP verification'
+                      : 'Cloud Preview Blocked by BWSSB (India-Only Network Route)'}
+                  </span>
+                  {!probeDiagnostic.fetchedLive && (
+                    <a
+                      href="https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-sky-800 underline hover:text-sky-950 whitespace-nowrap"
+                    >
+                      Open Sajala in Your Browser
+                    </a>
+                  )}
                 </div>
                 <p className="mt-1 leading-relaxed">{probeDiagnostic.message}</p>
               </div>

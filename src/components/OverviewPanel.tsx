@@ -45,6 +45,8 @@ export function OverviewPanel({
   const [expandedEntityId, setExpandedEntityId] = useState<string | null>(null);
 
   const [rrLookupInput, setRrLookupInput] = useState(activeRecord.rrNumber);
+  const [showRelayInput, setShowRelayInput] = useState(false);
+  const [bridgeUrlInput, setBridgeUrlInput] = useState('');
   const [rrLookupLoading, setRrLookupLoading] = useState(false);
   const [rrLookupError, setRrLookupError] = useState<string | null>(null);
   const [rrLookupResult, setRrLookupResult] = useState<RrFetchResponse | null>(null);
@@ -65,6 +67,7 @@ export function OverviewPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           rrNumber: check.normalized,
+          bridgeUrl: bridgeUrlInput.trim() || undefined,
           entityPrefix,
           highUsageThresholdKl,
         }),
@@ -174,32 +177,60 @@ export function OverviewPanel({
         </div>
 
         <div className="border-t border-slate-200 pt-4">
-          <form onSubmit={handleCheckByRr} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1 max-w-md">
-              <label htmlFor="overview-rr-check" className="block text-xs font-medium text-slate-700 mb-1">
-                Check Bill &amp; Meter Reading by RR Number (No User Account)
-              </label>
-              <input
-                id="overview-rr-check"
-                type="text"
-                value={rrLookupInput}
-                onChange={(e) => {
-                  setRrLookupInput(e.target.value.toUpperCase());
-                  if (rrLookupError) setRrLookupError(null);
-                }}
-                placeholder="Enter RR e.g. N-353449 or E448219"
-                className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-              />
+          <form onSubmit={handleCheckByRr} className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="flex-1 max-w-md">
+                <label htmlFor="overview-rr-check" className="block text-xs font-medium text-slate-700 mb-1">
+                  Check Bill &amp; Meter Reading by RR Number (No User Account)
+                </label>
+                <input
+                  id="overview-rr-check"
+                  type="text"
+                  value={rrLookupInput}
+                  onChange={(e) => {
+                    setRrLookupInput(e.target.value.toUpperCase());
+                    if (rrLookupError) setRrLookupError(null);
+                  }}
+                  placeholder="Enter RR e.g. N-353449 or E448219"
+                  className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={rrLookupLoading}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>{rrLookupLoading ? 'Checking BWSSB...' : 'Fetch Bill by RR'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowRelayInput((prev) => !prev)}
+                  className="inline-flex h-10 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  {showRelayInput ? 'Hide Relay URL' : 'Optional Relay URL'}
+                </button>
+              </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={rrLookupLoading}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              <span>{rrLookupLoading ? 'Checking BWSSB...' : 'Fetch Bill by RR'}</span>
-            </button>
+            {showRelayInput && (
+              <div className="max-w-xl">
+                <label htmlFor="overview-relay-url" className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Optional Indian Relay / BBPS JSON URL (bypass cloud geo-block)
+                </label>
+                <input
+                  id="overview-relay-url"
+                  type="url"
+                  value={bridgeUrlInput}
+                  onChange={(e) => setBridgeUrlInput(e.target.value)}
+                  placeholder="https://your-relay.example.com/bwssb"
+                  className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                />
+              </div>
+            )}
           </form>
 
           {rrLookupError && (
@@ -210,7 +241,7 @@ export function OverviewPanel({
 
           {rrLookupResult && (
             <div
-              className={`mt-3 rounded-md border p-3 text-xs ${
+              className={`mt-3 rounded-md border p-3.5 text-xs ${
                 rrLookupResult.fetchedLive
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                   : 'border-amber-200 bg-amber-50 text-amber-950'
@@ -219,19 +250,29 @@ export function OverviewPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">
                   {rrLookupResult.fetchedLive
-                    ? `Live Sajala Quick Pay fetched for RR ${rrLookupResult.rrNumber}`
-                    : `Live Portal Status (${rrLookupResult.latencyMs} ms): ${
-                        rrLookupResult.status === 'otp_required' ? 'OTP Required' : 'Portal Unreachable from Cloud'
+                    ? `Live BWSSB data fetched for RR ${rrLookupResult.rrNumber}`
+                    : `Cloud Preview Blocked by BWSSB (${rrLookupResult.latencyMs} ms): ${
+                        rrLookupResult.status === 'otp_required' ? 'OTP Required' : 'India-Only Network Route'
                       }`}
                 </span>
                 {!rrLookupResult.fetchedLive && (
-                  <button
-                    type="button"
-                    onClick={onOpenTestbed}
-                    className="font-medium text-sky-800 underline hover:text-sky-950"
-                  >
-                    Open Bill Photo / HTML Testbed
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href="https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-sky-800 underline hover:text-sky-950 whitespace-nowrap"
+                    >
+                      Open Sajala in Your Browser
+                    </a>
+                    <button
+                      type="button"
+                      onClick={onOpenTestbed}
+                      className="font-medium text-sky-800 underline hover:text-sky-950 whitespace-nowrap"
+                    >
+                      Bill Photo / HTML Testbed
+                    </button>
+                  </div>
                 )}
               </div>
               <p className="mt-1 leading-relaxed">{rrLookupResult.diagnosticMessage}</p>
