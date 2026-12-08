@@ -193,9 +193,18 @@ class BwssbSensorEntity(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEnt
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if not self.coordinator.data or not self.entity_description.attr_fn:
-            return None
-        bill = self.coordinator.data.get(self._rr_number)
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
         if not bill:
+            if self.entity_description.key == "current_bill" and self.coordinator.last_sync_error:
+                return {
+                    "rr_number": self._rr_number,
+                    "sync_status": "pending",
+                    "last_sync_error": self.coordinator.last_sync_error,
+                }
             return None
-        return self.entity_description.attr_fn(bill)
+        if not self.entity_description.attr_fn:
+            return None
+        attrs = dict(self.entity_description.attr_fn(bill))
+        if self.entity_description.key == "current_bill" and self.coordinator.last_sync_error:
+            attrs["last_sync_error"] = self.coordinator.last_sync_error
+        return attrs

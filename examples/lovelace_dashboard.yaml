@@ -1,5 +1,5 @@
 # Save under Dashboards -> Edit -> Raw configuration editor (or examples/lovelace_dashboard.yaml)
-title: BWSSB Water & Billing (N-353449, E448219)
+title: BWSSB Water & Billing (N-353449)
 views:
   - title: Water Overview
     path: bwssb-water
@@ -59,50 +59,10 @@ views:
           - entity: binary_sensor.bwssb_n_353449_high_usage_alert
             name: High Usage Alert (>35 kL)
 
-      - type: conditional
-        conditions:
-          - entity: binary_sensor.bwssb_e448219_bill_overdue
-            state: "on"
-        card:
-          type: markdown
-          content: >
-            **BWSSB Bill Overdue (E448219)** — ₹{{ states('sensor.bwssb_e448219_current_bill') }}
-            was due on {{ states('sensor.bwssb_e448219_due_date') }}. Pay via Sajala Quick Pay.
-
-      - type: entities
-        title: BWSSB Account · E448219
-        icon: mdi:water-meter
-        show_header_toggle: false
-        entities:
-          - entity: sensor.bwssb_e448219_current_bill
-            name: Current Bill Payable
-            icon: mdi:receipt-text-outline
-          - entity: sensor.bwssb_e448219_due_date
-            name: Due Date
-            icon: mdi:calendar-clock
-          - entity: sensor.bwssb_e448219_water_consumption
-            name: Monthly Consumption (Litres)
-            icon: mdi:water
-          - entity: sensor.bwssb_e448219_meter_reading
-            name: Cumulative Meter Reading (m³)
-            icon: mdi:water-meter
-          - entity: sensor.bwssb_e448219_water_charges
-            name: Water Charges
-            icon: mdi:water-pump
-          - entity: sensor.bwssb_e448219_sanitary_charges
-            name: Sanitary & Borewell Charges
-            icon: mdi:pipe
-          - entity: sensor.bwssb_e448219_arrears
-            name: Arrears
-            icon: mdi:alert-circle-outline
-          - entity: binary_sensor.bwssb_e448219_high_usage_alert
-            name: High Usage Alert (>35 kL)
-
       - type: statistics-graph
         title: Monthly Water Consumption History (m³)
         entities:
           - sensor.bwssb_n_353449_meter_reading
-          - sensor.bwssb_e448219_meter_reading
         chart_type: bar
         period: month
         stat_types:

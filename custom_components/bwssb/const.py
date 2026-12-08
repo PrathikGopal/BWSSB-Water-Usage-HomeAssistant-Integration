@@ -14,6 +14,8 @@ CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
 CONF_BRIDGE_URL = "bridge_url"
 CONF_BRIDGE_TOKEN = "bridge_token"
+CONF_VERIFY_SSL = "verify_ssl"
+CONF_ALLOW_OFFLINE_SETUP = "allow_offline_setup"
 CONF_SCAN_INTERVAL = "scan_interval_hours"
 CONF_HIGH_USAGE_THRESHOLD = "high_usage_threshold_kl"
 
@@ -23,7 +25,7 @@ AUTH_MODE_SAJALA = "sajala_otp"
 AUTH_MODE_BBPS = "bbps_bridge"
 
 DEFAULT_AUTH_MODE = "public_rr"
-DEFAULT_SCAN_INTERVAL_HOURS = 6
+DEFAULT_SCAN_INTERVAL_HOURS = 12
 DEFAULT_HIGH_USAGE_THRESHOLD_KL = 35.0
 
 SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"

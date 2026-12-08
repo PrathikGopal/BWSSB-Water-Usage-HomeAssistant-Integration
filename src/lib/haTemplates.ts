@@ -757,7 +757,7 @@ export function generateIntegrationFiles(opts: IntegrationConfigOptions): Integr
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
   "requirements": ["aiohttp>=3.9.0", "beautifulsoup4>=4.12.0"],
-  "version": "1.2.0"
+  "version": "1.3.0"
 }
 `;
 
@@ -777,6 +777,8 @@ CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
 CONF_BRIDGE_URL = "bridge_url"
 CONF_BRIDGE_TOKEN = "bridge_token"
+CONF_VERIFY_SSL = "verify_ssl"
+CONF_ALLOW_OFFLINE_SETUP = "allow_offline_setup"
 CONF_SCAN_INTERVAL = "scan_interval_hours"
 CONF_HIGH_USAGE_THRESHOLD = "high_usage_threshold_kl"
 
@@ -821,7 +823,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _build_legacy_ssl_context() -> ssl.SSLContext:
+def _build_legacy_ssl_context(verify_ssl: bool = True) -> ssl.SSLContext:
     """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
     ctx = ssl.create_default_context()
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
@@ -829,6 +831,9 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
         ctx.set_ciphers("DEFAULT@SECLEVEL=1")
     except ssl.SSLError:
         pass
+    if not verify_ssl:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
@@ -909,11 +914,19 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
             if key and val:
                 kv[key] = val
 
-    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id]"):
+    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id], div[id], label[id]"):
         el_id = (el.get("id") or "").lower()
         text = el.get_text(" ", strip=True)
-        if el_id and text:
+        if el_id and text and len(text) < 200:
             kv.setdefault(el_id, text)
+
+    for line in soup.get_text("\\n", strip=True).splitlines():
+        if ":" in line and len(line) < 160:
+            k, v = line.split(":", 1)
+            k_clean = k.strip().lower().rstrip("*")
+            v_clean = v.strip()
+            if k_clean and v_clean:
+                kv.setdefault(k_clean, v_clean)
 
     def pick(*candidates: str) -> str | None:
         for key, val in kv.items():
@@ -997,12 +1010,14 @@ class BwssbApiClient:
         password: str | None = None,
         bridge_url: str | None = None,
         bridge_token: str | None = None,
+        verify_ssl: bool = True,
     ) -> None:
         self._session = session
         self._auth_mode = auth_mode or AUTH_MODE_PUBLIC
         self._bridge_url = (bridge_url or "").strip() or None
         self._bridge_token = (bridge_token or "").strip() or None
-        self._ssl_ctx = _build_legacy_ssl_context()
+        self._verify_ssl = verify_ssl
+        self._ssl_ctx = _build_legacy_ssl_context(verify_ssl=verify_ssl)
 
     async def async_fetch_accounts(self, rr_numbers: list[str]) -> dict[str, BwssbBillData]:
         """Fetch latest water bill & meter reading details for all configured RR Account IDs."""
@@ -1049,19 +1064,32 @@ class BwssbApiClient:
         }
 
         last_err: Exception | None = None
+        get_timeout = aiohttp.ClientTimeout(total=15)
+        post_timeout = aiohttp.ClientTimeout(total=20)
         for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
             ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
             try:
                 async with self._session.get(
-                    target_url, headers=headers, ssl=ssl_arg, timeout=15
+                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout
                 ) as resp:
                     if resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
                         continue
                     landing_html = await resp.text()
-            except aiohttp.ClientError as err:
-                last_err = BwssbApiError(f"Unable to reach BWSSB Sajala Quick Pay: {err}")
+            except aiohttp.ClientConnectorCertificateError as err:
+                last_err = BwssbApiError(
+                    f"SSL certificate verification failed for {target_url} ({err}). "
+                    "Uncheck 'Verify SSL certificate' to retry."
+                )
                 continue
+            except (aiohttp.ClientError, TimeoutError) as err:
+                last_err = BwssbApiError(f"Unable to reach {target_url}: {err}")
+                continue
+
+            landing_lower = landing_html.lower()
+            if ("captcha" in landing_lower or "recaptcha" in landing_lower) and "txt" in landing_lower:
+                last_err = BwssbOtpError("BWSSB Sajala Quick Pay requires CAPTCHA verification")
+                break
 
             soup = BeautifulSoup(landing_html, "html.parser")
             payload: dict[str, str] = {}
@@ -1071,7 +1099,10 @@ class BwssbApiClient:
                     payload[name] = hidden.get("value", "")
 
             if "__VIEWSTATE" not in payload:
-                last_err = BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
+                last_err = BwssbApiError(
+                    f"{target_url} did not return ASP.NET __VIEWSTATE (page title: "
+                    f"{soup.title.get_text(strip=True) if soup.title else 'unknown'})"
+                )
                 continue
 
             rr_field = None
@@ -1113,20 +1144,33 @@ class BwssbApiClient:
             }
             try:
                 async with self._session.post(
-                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=20
+                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=post_timeout
                 ) as post_resp:
                     if post_resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
                         continue
                     result_html = await post_resp.text()
-            except aiohttp.ClientError as err:
-                last_err = BwssbApiError(f"Sajala lookup request failed: {err}")
+            except (aiohttp.ClientError, TimeoutError) as err:
+                last_err = BwssbApiError(f"Sajala POST lookup failed on {target_url}: {err}")
                 continue
 
             lower = result_html.lower()
-            if ("enter otp" in lower or "verify otp" in lower) and "lblbillamount" not in lower:
+            if (
+                any(
+                    kw in lower
+                    for kw in (
+                        "enter otp",
+                        "verify otp",
+                        "send otp",
+                        "get otp",
+                        "generate otp",
+                        "one time password",
+                    )
+                )
+                and "lblbillamount" not in lower
+            ):
                 raise BwssbOtpError(
-                    "BWSSB Sajala requested OTP verification; add an optional Relay/BBPS URL under Configure if needed."
+                    "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
                 )
 
             return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
@@ -1147,14 +1191,14 @@ class BwssbApiClient:
                 self._bridge_url,
                 params={"rr_number": rr_number},
                 headers=headers,
-                timeout=20,
+                timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
                 if resp.status in (401, 403):
                     raise BwssbAuthError("Relay / BBPS bridge rejected authentication token")
                 if resp.status >= 400:
                     raise BwssbApiError(f"Relay / BBPS bridge returned HTTP {resp.status}")
                 data = await resp.json()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise BwssbApiError(f"Unable to reach Relay / BBPS bridge: {err}") from err
 
         bill_src = data.get("record") if isinstance(data.get("record"), dict) else data
@@ -1209,6 +1253,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import BwssbApiClient, BwssbApiError, BwssbAuthError, BwssbBillData
 from .const import (
+    CONF_ALLOW_OFFLINE_SETUP,
     CONF_AUTH_MODE,
     CONF_BRIDGE_TOKEN,
     CONF_BRIDGE_URL,
@@ -1217,6 +1262,7 @@ from .const import (
     CONF_RR_NUMBERS,
     CONF_SCAN_INTERVAL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     DEFAULT_AUTH_MODE,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
@@ -1243,6 +1289,13 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.config_entry = entry
         self.rr_numbers = _extract_rr_numbers(entry)
+        self.last_sync_error: str | None = None
+        self.allow_offline_setup = bool(
+            entry.options.get(
+                CONF_ALLOW_OFFLINE_SETUP,
+                entry.data.get(CONF_ALLOW_OFFLINE_SETUP, True),
+            )
+        )
 
         scan_hours = entry.options.get(
             CONF_SCAN_INTERVAL,
@@ -1256,6 +1309,9 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         password = entry.options.get(CONF_PASSWORD, entry.data.get(CONF_PASSWORD))
         bridge_url = entry.options.get(CONF_BRIDGE_URL, entry.data.get(CONF_BRIDGE_URL))
         bridge_token = entry.options.get(CONF_BRIDGE_TOKEN, entry.data.get(CONF_BRIDGE_TOKEN))
+        verify_ssl = bool(
+            entry.options.get(CONF_VERIFY_SSL, entry.data.get(CONF_VERIFY_SSL, True))
+        )
 
         session = async_get_clientsession(hass)
         self.client = BwssbApiClient(
@@ -1265,6 +1321,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             password=password,
             bridge_url=bridge_url,
             bridge_token=bridge_token,
+            verify_ssl=verify_ssl,
         )
         super().__init__(
             hass,
@@ -1277,10 +1334,21 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         if not self.rr_numbers:
             raise UpdateFailed("No BWSSB Account IDs configured")
         try:
-            return await self.client.async_fetch_accounts(self.rr_numbers)
+            fetched = await self.client.async_fetch_accounts(self.rr_numbers)
+            self.last_sync_error = None
+            return fetched
         except BwssbAuthError as err:
+            self.last_sync_error = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
         except BwssbApiError as err:
+            self.last_sync_error = str(err)
+            if self.allow_offline_setup:
+                _LOGGER.warning(
+                    "BWSSB poll deferred (%s); preserving existing data for %s",
+                    err,
+                    ", ".join(self.rr_numbers),
+                )
+                return dict(self.data or {})
             raise UpdateFailed(f"Error fetching BWSSB bill data: {err}") from err
 `;
 
@@ -1288,10 +1356,13 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
 
 from __future__ import annotations
 
+from datetime import date
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 
+from .api import BwssbBillData
 from .const import CONF_RR_NUMBER, DOMAIN
 from .coordinator import BwssbDataUpdateCoordinator
 
@@ -1301,7 +1372,10 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BWSSB Water Billing & Meter sensors from a config entry."""
     coordinator = BwssbDataUpdateCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    if coordinator.allow_offline_setup:
+        await coordinator.async_refresh()
+    else:
+        await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -1312,8 +1386,60 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not target_rr or target_rr in coord.rr_numbers:
                 await coord.async_request_refresh()
 
+    async def handle_import_bill(call: ServiceCall) -> None:
+        target_rr = str(call.data.get(CONF_RR_NUMBER, "")).strip().upper()
+        if not target_rr:
+            return
+        prev_m3 = float(call.data.get("previous_reading_m3", 0.0))
+        curr_m3 = float(call.data.get("current_reading_m3", 0.0))
+        cons_l = float(call.data.get("consumption_litres", max(0.0, (curr_m3 - prev_m3) * 1000.0)))
+        cons_kl = round(cons_l / 1000.0, 3)
+
+        def parse_iso(val: str | None) -> date | None:
+            if not val:
+                return None
+            try:
+                return date.fromisoformat(str(val).strip())
+            except ValueError:
+                return None
+
+        bill = BwssbBillData(
+            rr_number=target_rr,
+            consumer_name=str(call.data.get("consumer_name") or f"BWSSB {target_rr}"),
+            consumer_number=call.data.get("consumer_number"),
+            sub_division=call.data.get("sub_division"),
+            bill_number=str(call.data.get("bill_number") or f"BW-{target_rr}"),
+            bill_date=parse_iso(call.data.get("bill_date")),
+            due_date=parse_iso(call.data.get("due_date")),
+            previous_reading_m3=prev_m3,
+            current_reading_m3=curr_m3,
+            consumption_kl=cons_kl,
+            consumption_litres=cons_l,
+            water_charges=float(call.data.get("water_charges", 0.0)),
+            sanitary_charges=float(call.data.get("sanitary_charges", 0.0)),
+            borewell_charges=float(call.data.get("borewell_charges", 0.0)),
+            meter_charges=float(call.data.get("meter_charges", 50.0)),
+            arrears=float(call.data.get("arrears", 0.0)),
+            total_bill_amount=float(call.data.get("total_bill_amount", 0.0)),
+            amount_after_due_date=call.data.get("amount_after_due_date"),
+            last_payment_amount=float(call.data.get("last_payment_amount", 0.0)),
+            last_payment_date=parse_iso(call.data.get("last_payment_date")),
+            device_number=call.data.get("device_number"),
+            status=str(call.data.get("status") or "Due"),
+            tariff_category=str(call.data.get("tariff_category") or "Domestic"),
+            raw_source="service_import",
+        )
+        for coord in hass.data.get(DOMAIN, {}).values():
+            if target_rr in coord.rr_numbers:
+                updated = dict(coord.data or {})
+                updated[target_rr] = bill
+                coord.last_sync_error = None
+                coord.async_set_updated_data(updated)
+
     if not hass.services.has_service(DOMAIN, "refresh_bill"):
         hass.services.async_register(DOMAIN, "refresh_bill", handle_refresh_bill)
+    if not hass.services.has_service(DOMAIN, "import_bill"):
+        hass.services.async_register(DOMAIN, "import_bill", handle_import_bill)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
@@ -1351,6 +1477,7 @@ from .const import (
     AUTH_MODE_BBPS,
     AUTH_MODE_PUBLIC,
     CONF_ACCOUNT_LABEL,
+    CONF_ALLOW_OFFLINE_SETUP,
     CONF_AUTH_MODE,
     CONF_BRIDGE_TOKEN,
     CONF_BRIDGE_URL,
@@ -1358,6 +1485,7 @@ from .const import (
     CONF_RR_NUMBER,
     CONF_RR_NUMBERS,
     CONF_SCAN_INTERVAL,
+    CONF_VERIFY_SSL,
     DEFAULT_HIGH_USAGE_THRESHOLD_KL,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
@@ -1392,31 +1520,59 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def _async_validate_connection(self, data: dict[str, Any], rr_numbers: list[str]) -> dict[str, str]:
+    def __init__(self) -> None:
+        self._pending_data: dict[str, Any] = {}
+        self._last_error_detail: str = ""
+
+    async def _async_validate_connection(
+        self, data: dict[str, Any], rr_numbers: list[str]
+    ) -> tuple[dict[str, str], str]:
         """Connect automatically by RR Number and verify bill & meter reading retrieval."""
         errors: dict[str, str] = {}
+        detail = ""
         session = async_get_clientsession(self.hass)
         bridge_url = (data.get(CONF_BRIDGE_URL) or "").strip() or None
         auth_mode = AUTH_MODE_BBPS if bridge_url else AUTH_MODE_PUBLIC
+        verify_ssl = bool(data.get(CONF_VERIFY_SSL, True))
 
         client = BwssbApiClient(
             session=session,
             auth_mode=auth_mode,
             bridge_url=bridge_url,
             bridge_token=data.get(CONF_BRIDGE_TOKEN),
+            verify_ssl=verify_ssl,
         )
         try:
             await client.async_fetch_accounts(rr_numbers)
         except BwssbOtpError as err:
-            _LOGGER.warning("BWSSB setup blocked by OTP verification: %s", err)
+            _LOGGER.warning("BWSSB setup blocked by OTP/CAPTCHA verification: %s", err)
             errors["base"] = "otp_required"
+            detail = str(err)
         except BwssbAuthError as err:
             _LOGGER.warning("BWSSB bridge auth failed: %s", err)
             errors["base"] = "invalid_auth"
+            detail = str(err)
         except BwssbApiError as err:
             _LOGGER.warning("BWSSB setup connection failed: %s", err)
             errors["base"] = "cannot_connect"
-        return errors
+            detail = str(err)
+        return errors, detail
+
+    def _create_bwssb_entry(self, data: dict[str, Any], valid_rrs: list[str]) -> FlowResult:
+        label = (data.get(CONF_ACCOUNT_LABEL) or "").strip()
+        title = label or (
+            f"BWSSB {valid_rrs[0]}"
+            if len(valid_rrs) == 1
+            else f"BWSSB ({len(valid_rrs)} Accounts: {', '.join(valid_rrs[:2])})"
+        )
+        bridge_url = (data.get(CONF_BRIDGE_URL) or "").strip()
+        entry_data = {
+            **data,
+            CONF_AUTH_MODE: AUTH_MODE_BBPS if bridge_url else AUTH_MODE_PUBLIC,
+            CONF_RR_NUMBERS: valid_rrs,
+            CONF_RR_NUMBER: valid_rrs[0],
+        }
+        return self.async_create_entry(title=title, data=entry_data)
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
@@ -1430,35 +1586,85 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(unique_key)
                 self._abort_if_unique_id_configured()
 
-                errors = await self._async_validate_connection(user_input, valid_rrs)
-                if not errors:
-                    label = (user_input.get(CONF_ACCOUNT_LABEL) or "").strip()
-                    title = label or (
-                        f"BWSSB {valid_rrs[0]}"
-                        if len(valid_rrs) == 1
-                        else f"BWSSB ({len(valid_rrs)} Accounts: {', '.join(valid_rrs[:2])})"
+                conn_errors, detail = await self._async_validate_connection(user_input, valid_rrs)
+                if not conn_errors:
+                    return self._create_bwssb_entry(
+                        {**user_input, CONF_ALLOW_OFFLINE_SETUP: False, CONF_VERIFY_SSL: True},
+                        valid_rrs,
                     )
-                    entry_data = {
-                        **user_input,
-                        CONF_AUTH_MODE: AUTH_MODE_PUBLIC,
-                        CONF_RR_NUMBERS: valid_rrs,
-                        CONF_RR_NUMBER: valid_rrs[0],
-                    }
-                    return self.async_create_entry(title=title, data=entry_data)
+
+                self._pending_data = {
+                    **user_input,
+                    CONF_RR_NUMBERS: valid_rrs,
+                }
+                self._last_error_detail = detail
+                return await self.async_step_fallback()
 
         schema = vol.Schema(
             {
-                vol.Required(CONF_RR_NUMBERS, default=""): str,
-                vol.Optional(CONF_ACCOUNT_LABEL, default=""): str,
-                vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_HOURS): vol.All(
-                    vol.Coerce(int), vol.Range(min=1, max=24)
-                ),
+                vol.Required(
+                    CONF_RR_NUMBERS,
+                    default=(user_input or {}).get(CONF_RR_NUMBERS, ""),
+                ): str,
                 vol.Optional(
-                    CONF_HIGH_USAGE_THRESHOLD, default=DEFAULT_HIGH_USAGE_THRESHOLD_KL
+                    CONF_ACCOUNT_LABEL,
+                    default=(user_input or {}).get(CONF_ACCOUNT_LABEL, ""),
+                ): str,
+                vol.Optional(
+                    CONF_SCAN_INTERVAL,
+                    default=(user_input or {}).get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_HOURS),
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=24)),
+                vol.Optional(
+                    CONF_HIGH_USAGE_THRESHOLD,
+                    default=(user_input or {}).get(
+                        CONF_HIGH_USAGE_THRESHOLD, DEFAULT_HIGH_USAGE_THRESHOLD_KL
+                    ),
                 ): vol.All(vol.Coerce(float), vol.Range(min=5.0, max=5000.0)),
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_fallback(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Show exact Quick Pay diagnostic and offer SSL toggle, Relay URL, or background sync."""
+        errors: dict[str, str] = {}
+        valid_rrs: list[str] = self._pending_data.get(CONF_RR_NUMBERS, [])
+
+        if user_input is not None:
+            merged = {**self._pending_data, **user_input}
+            if user_input.get(CONF_ALLOW_OFFLINE_SETUP, True):
+                return self._create_bwssb_entry(merged, valid_rrs)
+
+            conn_errors, detail = await self._async_validate_connection(merged, valid_rrs)
+            if not conn_errors:
+                return self._create_bwssb_entry(merged, valid_rrs)
+            errors = conn_errors
+            self._last_error_detail = detail
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_ALLOW_OFFLINE_SETUP,
+                    default=(user_input or {}).get(CONF_ALLOW_OFFLINE_SETUP, True),
+                ): bool,
+                vol.Optional(
+                    CONF_VERIFY_SSL,
+                    default=(user_input or {}).get(CONF_VERIFY_SSL, True),
+                ): bool,
+                vol.Optional(
+                    CONF_BRIDGE_URL,
+                    default=(user_input or {}).get(CONF_BRIDGE_URL, ""),
+                ): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="fallback",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "rr_numbers": ", ".join(valid_rrs),
+                "error_detail": self._last_error_detail or "Connection timed out.",
+            },
+        )
 
     @staticmethod
     @callback
@@ -1467,7 +1673,7 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
-    """Manage Account IDs, polling cadence, alert thresholds, and optional relay URL post-setup."""
+    """Manage Account IDs, polling cadence, SSL verification, and optional relay URL post-setup."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._entry = config_entry
@@ -1505,6 +1711,9 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_BRIDGE_URL,
             self._entry.data.get(CONF_BRIDGE_URL, ""),
         )
+        current_verify_ssl = bool(
+            self._entry.options.get(CONF_VERIFY_SSL, self._entry.data.get(CONF_VERIFY_SSL, True))
+        )
 
         schema = vol.Schema(
             {
@@ -1515,6 +1724,7 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
                 vol.Required(CONF_HIGH_USAGE_THRESHOLD, default=current_threshold): vol.All(
                     vol.Coerce(float), vol.Range(min=5.0, max=5000.0)
                 ),
+                vol.Optional(CONF_VERIFY_SSL, default=current_verify_ssl): bool,
                 vol.Optional(CONF_BRIDGE_URL, default=current_bridge or ""): str,
             }
         )
@@ -1716,12 +1926,21 @@ class BwssbSensorEntity(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEnt
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if not self.coordinator.data or not self.entity_description.attr_fn:
-            return None
-        bill = self.coordinator.data.get(self._rr_number)
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
         if not bill:
+            if self.entity_description.key == "current_bill" and self.coordinator.last_sync_error:
+                return {
+                    "rr_number": self._rr_number,
+                    "sync_status": "pending",
+                    "last_sync_error": self.coordinator.last_sync_error,
+                }
             return None
-        return self.entity_description.attr_fn(bill)
+        if not self.entity_description.attr_fn:
+            return None
+        attrs = dict(self.entity_description.attr_fn(bill))
+        if self.entity_description.key == "current_bill" and self.coordinator.last_sync_error:
+            attrs["last_sync_error"] = self.coordinator.last_sync_error
+        return attrs
 `;
 
   const binarySensorPy = `"""Binary sensor platform for BWSSB bill overdue and high-usage alerts per Account ID."""
@@ -1849,12 +2068,21 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)"
         }
+      },
+      "fallback": {
+        "title": "BWSSB Quick Pay Check ({rr_numbers})",
+        "description": "Automatic Quick Pay check reported: {error_detail}\\n\\nKeep 'Save RR Number(s) & sync automatically' checked to finish adding your devices right away (they will update automatically or via bwssb.import_bill), or uncheck 'Verify SSL certificate' / enter a Relay URL and uncheck offline setup to re-test live now.",
+        "data": {
+          "allow_offline_setup": "Save RR Number(s) & sync automatically in background",
+          "verify_ssl": "Verify SSL certificate (.gov.in)",
+          "bridge_url": "Optional Relay / BBPS JSON URL"
+        }
       }
     },
     "error": {
       "invalid_rr_number": "Enter one or more valid BWSSB RR Numbers (5–14 alphanumeric characters with at least 4 digits, separated by commas).",
       "invalid_auth": "Optional Relay / BBPS bridge rejected the token.",
-      "otp_required": "BWSSB Sajala Quick Pay requested OTP verification for unattended lookup.",
+      "otp_required": "BWSSB Sajala Quick Pay requested OTP/CAPTCHA verification for unattended lookup.",
       "cannot_connect": "Could not connect to BWSSB Quick Pay to fetch bill and meter reading details for this RR Number."
     },
     "abort": {
@@ -1865,11 +2093,12 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
     "step": {
       "init": {
         "title": "Manage BWSSB Account IDs & Polling",
-        "description": "Add or remove comma-separated RR Numbers, adjust polling and alert thresholds, or attach an optional Relay / BBPS URL.",
+        "description": "Add or remove comma-separated RR Numbers, adjust polling and SSL verification, or attach an optional Relay / BBPS URL.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)",
+          "verify_ssl": "Verify SSL certificate (.gov.in)",
           "bridge_url": "Optional Relay / BBPS JSON URL"
         }
       }
@@ -1907,6 +2136,64 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
       example: "N-353449"
       selector:
         text:
+
+import_bill:
+  name: Import BWSSB Bill & Meter Reading
+  description: Update an Account ID's Home Assistant entities directly from a receipt or automation when BWSSB Quick Pay gates on OTP.
+  fields:
+    rr_number:
+      name: RR Number
+      required: true
+      example: "N-353449"
+      selector:
+        text:
+    total_bill_amount:
+      name: Total Bill Payable (INR)
+      required: true
+      example: 350.0
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+    previous_reading_m3:
+      name: Previous Meter Reading (m³)
+      example: 2040.0
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.1
+    current_reading_m3:
+      name: Current Meter Reading (m³)
+      example: 2057.0
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.1
+    consumption_litres:
+      name: Consumption (Litres)
+      example: 17000
+      selector:
+        number:
+          min: 0
+          max: 100000000
+          step: 1
+    due_date:
+      name: Due Date (YYYY-MM-DD)
+      example: "2026-11-25"
+      selector:
+        text:
+    status:
+      name: Bill Status
+      default: "Due"
+      selector:
+        select:
+          options:
+            - "Due"
+            - "Paid"
+            - "Overdue"
 `;
 
   const hacsJson = `{

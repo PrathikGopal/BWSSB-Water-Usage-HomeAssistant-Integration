@@ -8,3 +8,61 @@ refresh_bill:
       example: "N-353449"
       selector:
         text:
+
+import_bill:
+  name: Import BWSSB Bill & Meter Reading
+  description: Update an Account ID's Home Assistant entities directly from a receipt or automation when BWSSB Quick Pay gates on OTP.
+  fields:
+    rr_number:
+      name: RR Number
+      required: true
+      example: "N-353449"
+      selector:
+        text:
+    total_bill_amount:
+      name: Total Bill Payable (INR)
+      required: true
+      example: 350.0
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+    previous_reading_m3:
+      name: Previous Meter Reading (m³)
+      example: 2040.0
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.1
+    current_reading_m3:
+      name: Current Meter Reading (m³)
+      example: 2057.0
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.1
+    consumption_litres:
+      name: Consumption (Litres)
+      example: 17000
+      selector:
+        number:
+          min: 0
+          max: 100000000
+          step: 1
+    due_date:
+      name: Due Date (YYYY-MM-DD)
+      example: "2026-11-25"
+      selector:
+        text:
+    status:
+      name: Bill Status
+      default: "Due"
+      selector:
+        select:
+          options:
+            - "Due"
+            - "Paid"
+            - "Overdue"

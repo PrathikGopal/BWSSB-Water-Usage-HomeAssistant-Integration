@@ -86,7 +86,8 @@ When you install `custom_components/bwssb` in Home Assistant, icons are loaded a
    - **Account Group Label (optional)**: Friendly label such as `Home & Rental Meters`.
    - **Polling Interval**: `1–24` hours (default `6 h`).
    - **High Usage Alert Threshold**: Threshold in `kL` (default `35 kL` = `35,000 L`).
-4. Click **Submit**. Home Assistant automatically fetches water bill and meter reading details from BWSSB Quick Pay using only the RR Number and registers a dedicated Device for each Account ID. (An optional Relay / BBPS URL can be added later under **Configure** if needed.)
+4. Click **Submit**. Home Assistant automatically fetches water bill and meter reading details from BWSSB Quick Pay using only the RR Number and registers a dedicated Device for each Account ID.
+   - If Quick Pay blocks unattended scraping with an OTP/CAPTCHA challenge or `.gov.in` SSL verification error during setup, Home Assistant opens a **Connection Fallback** screen displaying the exact diagnostic message where you can **save the RR Number(s) anyway to sync in the background**, disable strict SSL certificate verification for `.gov.in`, or attach an optional JSON Relay URL.
 
 ---
 
@@ -298,6 +299,27 @@ Force an immediate poll of BWSSB for a single Account ID or all configured accou
 service: bwssb.refresh_bill
 data:
   rr_number: "N-353449" # Optional; omit to refresh every configured Account ID
+```
+
+### `bwssb.import_bill`
+
+Push water bill and meter reading details directly (e.g. from an automation, receipt OCR webhook, or manual update if BWSSB Quick Pay temporarily gates on OTP):
+
+```yaml
+service: bwssb.import_bill
+data:
+  rr_number: "N-353449"
+  bill_number: "N-353449110"
+  bill_date: "2026-11-10"
+  due_date: "2026-11-25"
+  previous_reading_m3: 2040.0
+  current_reading_m3: 2057.0
+  consumption_kl: 17.0
+  water_charges: 200.0
+  sanitary_charges: 100.0
+  meter_charges: 50.0
+  total_bill_amount: 350.0
+  status: "Due"
 ```
 
 ---

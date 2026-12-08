@@ -22,7 +22,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _build_legacy_ssl_context() -> ssl.SSLContext:
+def _build_legacy_ssl_context(verify_ssl: bool = True) -> ssl.SSLContext:
     """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
     ctx = ssl.create_default_context()
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
@@ -30,6 +30,9 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
         ctx.set_ciphers("DEFAULT@SECLEVEL=1")
     except ssl.SSLError:
         pass
+    if not verify_ssl:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
@@ -110,11 +113,19 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
             if key and val:
                 kv[key] = val
 
-    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id]"):
+    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id], div[id], label[id]"):
         el_id = (el.get("id") or "").lower()
         text = el.get_text(" ", strip=True)
-        if el_id and text:
+        if el_id and text and len(text) < 200:
             kv.setdefault(el_id, text)
+
+    for line in soup.get_text("\n", strip=True).splitlines():
+        if ":" in line and len(line) < 160:
+            k, v = line.split(":", 1)
+            k_clean = k.strip().lower().rstrip("*")
+            v_clean = v.strip()
+            if k_clean and v_clean:
+                kv.setdefault(k_clean, v_clean)
 
     def pick(*candidates: str) -> str | None:
         for key, val in kv.items():
@@ -198,12 +209,14 @@ class BwssbApiClient:
         password: str | None = None,
         bridge_url: str | None = None,
         bridge_token: str | None = None,
+        verify_ssl: bool = True,
     ) -> None:
         self._session = session
         self._auth_mode = auth_mode or AUTH_MODE_PUBLIC
         self._bridge_url = (bridge_url or "").strip() or None
         self._bridge_token = (bridge_token or "").strip() or None
-        self._ssl_ctx = _build_legacy_ssl_context()
+        self._verify_ssl = verify_ssl
+        self._ssl_ctx = _build_legacy_ssl_context(verify_ssl=verify_ssl)
 
     async def async_fetch_accounts(self, rr_numbers: list[str]) -> dict[str, BwssbBillData]:
         """Fetch latest water bill & meter reading details for all configured RR Account IDs."""
@@ -250,19 +263,32 @@ class BwssbApiClient:
         }
 
         last_err: Exception | None = None
+        get_timeout = aiohttp.ClientTimeout(total=15)
+        post_timeout = aiohttp.ClientTimeout(total=20)
         for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
             ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
             try:
                 async with self._session.get(
-                    target_url, headers=headers, ssl=ssl_arg, timeout=15
+                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout
                 ) as resp:
                     if resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
                         continue
                     landing_html = await resp.text()
-            except aiohttp.ClientError as err:
-                last_err = BwssbApiError(f"Unable to reach BWSSB Sajala Quick Pay: {err}")
+            except aiohttp.ClientConnectorCertificateError as err:
+                last_err = BwssbApiError(
+                    f"SSL certificate verification failed for {target_url} ({err}). "
+                    "Uncheck 'Verify SSL certificate' to retry."
+                )
                 continue
+            except (aiohttp.ClientError, TimeoutError) as err:
+                last_err = BwssbApiError(f"Unable to reach {target_url}: {err}")
+                continue
+
+            landing_lower = landing_html.lower()
+            if ("captcha" in landing_lower or "recaptcha" in landing_lower) and "txt" in landing_lower:
+                last_err = BwssbOtpError("BWSSB Sajala Quick Pay requires CAPTCHA verification")
+                break
 
             soup = BeautifulSoup(landing_html, "html.parser")
             payload: dict[str, str] = {}
@@ -272,7 +298,10 @@ class BwssbApiClient:
                     payload[name] = hidden.get("value", "")
 
             if "__VIEWSTATE" not in payload:
-                last_err = BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
+                last_err = BwssbApiError(
+                    f"{target_url} did not return ASP.NET __VIEWSTATE (page title: "
+                    f"{soup.title.get_text(strip=True) if soup.title else 'unknown'})"
+                )
                 continue
 
             rr_field = None
@@ -314,20 +343,33 @@ class BwssbApiClient:
             }
             try:
                 async with self._session.post(
-                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=20
+                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=post_timeout
                 ) as post_resp:
                     if post_resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
                         continue
                     result_html = await post_resp.text()
-            except aiohttp.ClientError as err:
-                last_err = BwssbApiError(f"Sajala lookup request failed: {err}")
+            except (aiohttp.ClientError, TimeoutError) as err:
+                last_err = BwssbApiError(f"Sajala POST lookup failed on {target_url}: {err}")
                 continue
 
             lower = result_html.lower()
-            if ("enter otp" in lower or "verify otp" in lower) and "lblbillamount" not in lower:
+            if (
+                any(
+                    kw in lower
+                    for kw in (
+                        "enter otp",
+                        "verify otp",
+                        "send otp",
+                        "get otp",
+                        "generate otp",
+                        "one time password",
+                    )
+                )
+                and "lblbillamount" not in lower
+            ):
                 raise BwssbOtpError(
-                    "BWSSB Sajala requested OTP verification; add an optional Relay/BBPS URL under Configure if needed."
+                    "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
                 )
 
             return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
@@ -348,14 +390,14 @@ class BwssbApiClient:
                 self._bridge_url,
                 params={"rr_number": rr_number},
                 headers=headers,
-                timeout=20,
+                timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
                 if resp.status in (401, 403):
                     raise BwssbAuthError("Relay / BBPS bridge rejected authentication token")
                 if resp.status >= 400:
                     raise BwssbApiError(f"Relay / BBPS bridge returned HTTP {resp.status}")
                 data = await resp.json()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise BwssbApiError(f"Unable to reach Relay / BBPS bridge: {err}") from err
 
         bill_src = data.get("record") if isinstance(data.get("record"), dict) else data

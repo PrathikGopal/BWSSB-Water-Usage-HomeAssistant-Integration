@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import BwssbApiClient, BwssbApiError, BwssbAuthError, BwssbBillData
 from .const import (
+    CONF_ALLOW_OFFLINE_SETUP,
     CONF_AUTH_MODE,
     CONF_BRIDGE_TOKEN,
     CONF_BRIDGE_URL,
@@ -21,6 +22,7 @@ from .const import (
     CONF_RR_NUMBERS,
     CONF_SCAN_INTERVAL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     DEFAULT_AUTH_MODE,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
@@ -47,6 +49,13 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.config_entry = entry
         self.rr_numbers = _extract_rr_numbers(entry)
+        self.last_sync_error: str | None = None
+        self.allow_offline_setup = bool(
+            entry.options.get(
+                CONF_ALLOW_OFFLINE_SETUP,
+                entry.data.get(CONF_ALLOW_OFFLINE_SETUP, True),
+            )
+        )
 
         scan_hours = entry.options.get(
             CONF_SCAN_INTERVAL,
@@ -60,6 +69,9 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         password = entry.options.get(CONF_PASSWORD, entry.data.get(CONF_PASSWORD))
         bridge_url = entry.options.get(CONF_BRIDGE_URL, entry.data.get(CONF_BRIDGE_URL))
         bridge_token = entry.options.get(CONF_BRIDGE_TOKEN, entry.data.get(CONF_BRIDGE_TOKEN))
+        verify_ssl = bool(
+            entry.options.get(CONF_VERIFY_SSL, entry.data.get(CONF_VERIFY_SSL, True))
+        )
 
         session = async_get_clientsession(hass)
         self.client = BwssbApiClient(
@@ -69,6 +81,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             password=password,
             bridge_url=bridge_url,
             bridge_token=bridge_token,
+            verify_ssl=verify_ssl,
         )
         super().__init__(
             hass,
@@ -81,8 +94,19 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         if not self.rr_numbers:
             raise UpdateFailed("No BWSSB Account IDs configured")
         try:
-            return await self.client.async_fetch_accounts(self.rr_numbers)
+            fetched = await self.client.async_fetch_accounts(self.rr_numbers)
+            self.last_sync_error = None
+            return fetched
         except BwssbAuthError as err:
+            self.last_sync_error = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
         except BwssbApiError as err:
+            self.last_sync_error = str(err)
+            if self.allow_offline_setup:
+                _LOGGER.warning(
+                    "BWSSB poll deferred (%s); preserving existing data for %s",
+                    err,
+                    ", ".join(self.rr_numbers),
+                )
+                return dict(self.data or {})
             raise UpdateFailed(f"Error fetching BWSSB bill data: {err}") from err

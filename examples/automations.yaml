@@ -1,5 +1,5 @@
 # Example Automations Pack for BWSSB Water Billing & Usage
-# Accounts covered: N-353449, E448219
+# Accounts covered: N-353449
 
 - id: bwssb_due_reminder_n_353449
   alias: "BWSSB Bill Due Reminder (N-353449)"
@@ -31,36 +31,6 @@
               title: Pay via Sajala
               uri: https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx
 
-- id: bwssb_due_reminder_e448219
-  alias: "BWSSB Bill Due Reminder (E448219)"
-  description: "Notify 3 days before due date and on due day for BWSSB RR E448219"
-  mode: single
-  trigger:
-    - platform: time
-      at: "09:00:00"
-  condition:
-    - condition: template
-      value_template: >
-        {% set due = strptime(states('sensor.bwssb_e448219_due_date'), '%Y-%m-%d', none) %}
-        {% if due is not none and states('sensor.bwssb_e448219_current_bill') | float(0) > 0 %}
-          {{ (due.date() - now().date()).days in [0, 3] }}
-        {% else %}
-          false
-        {% endif %}
-  action:
-    - service: notify.mobile_app_phone
-      data:
-        title: "BWSSB Water Bill Due (E448219)"
-        message: >
-          Bill of ₹{{ states('sensor.bwssb_e448219_current_bill') }} for RR E448219
-          ({{ states('sensor.bwssb_e448219_water_consumption') }} L) is due on {{ states('sensor.bwssb_e448219_due_date') }}.
-        data:
-          notification_icon: mdi:receipt-text-outline
-          actions:
-            - action: URI
-              title: Pay via Sajala
-              uri: https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx
-
 - id: bwssb_overdue_escalation
   alias: "BWSSB Overdue Bill Escalation Alert"
   description: "Create a persistent Home Assistant banner and mobile alert if any BWSSB bill becomes overdue"
@@ -69,7 +39,6 @@
     - platform: state
       entity_id:
     - binary_sensor.bwssb_n_353449_bill_overdue
-    - binary_sensor.bwssb_e448219_bill_overdue
       to: "on"
   action:
     - service: persistent_notification.create
@@ -94,7 +63,6 @@
     - platform: state
       entity_id:
     - binary_sensor.bwssb_n_353449_high_usage_alert
-    - binary_sensor.bwssb_e448219_high_usage_alert
       to: "on"
   action:
     - service: notify.mobile_app_phone
@@ -123,7 +91,6 @@
         title: "BWSSB Weekly Water & Bill Summary"
         message: |
           • N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} due {{ states('sensor.bwssb_n_353449_due_date') }} | Meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³
-          • E448219: ₹{{ states('sensor.bwssb_e448219_current_bill') }} due {{ states('sensor.bwssb_e448219_due_date') }} | Meter {{ states('sensor.bwssb_e448219_meter_reading') }} m³
         data:
           notification_icon: mdi:water-meter
 
