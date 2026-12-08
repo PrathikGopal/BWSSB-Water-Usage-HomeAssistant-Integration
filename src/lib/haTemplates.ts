@@ -3,7 +3,7 @@ import { slugifyRrForEntity } from './bwssb';
 export interface IntegrationConfigOptions {
   rrNumber: string;
   accountIds?: string[];
-  authMode: 'owc_portal' | 'sajala_otp' | 'bbps_bridge';
+  authMode: 'public_rr' | 'owc_portal' | 'sajala_otp' | 'bbps_bridge';
   scanIntervalHours: number;
   highUsageThresholdKl: number;
   entityPrefix: string;
@@ -489,11 +489,11 @@ export function generateReadmeMarkdown(opts: IntegrationConfigOptions): string {
 
 ## Features
 
-- **Post-Install Multi-Account Setup via Add Integration**: Ships cleanly with **zero hardcoded Account IDs**. Install the integration first, then add one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) directly in **Settings → Devices & Services → + Add Integration**.
-- **Flexible Property Management**:
-  - Enter multiple comma-separated RR Numbers under one login (OWC Consumer Portal / BBPS Bridge), **or**
-  - Click **+ Add Integration** again anytime to add extra meters with separate credentials, **or**
-  - Click **Configure** on any installed BWSSB entry to add, edit, or remove RR Numbers and alert thresholds later.
+- **RR-Number-Only Post-Install Setup (No User Account)**: Ships cleanly with **zero hardcoded Account IDs** and requires **no portal username or password**. Simply add one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) in **Settings → Devices & Services → + Add Integration** and Home Assistant fetches water bill and meter readings automatically.
+- **Flexible Multi-Account Management**:
+  - Enter multiple comma-separated RR Numbers in one setup step, **or**
+  - Click **+ Add Integration** again anytime to add separate properties, **or**
+  - Click **Configure** on any installed BWSSB entry to add/remove RR Numbers, change alert thresholds, or attach an optional relay/BBPS URL.
 - **Complete Water Bill & Meter Reading Sensors**: Exposes net payable bill (\`INR\`), bill & due dates, previous and current meter readings (\`m³\`), monthly consumption (\`L\` & \`kL\`), water/sanitary/meter charges, arrears, and last payment receipt data.
 - **Built-In Integration Brand & Entity Icons**: Ships local light/dark PNG brand icons for the Home Assistant **Add Integration** picker and integration cards plus \`icons.json\` state-aware entity icons.
 
@@ -536,14 +536,12 @@ When you add **BWSSB Water Billing & Usage** into Home Assistant, icons appear a
 
 1. Navigate to **Settings → Devices & Services → + Add Integration**.
 2. Search for **BWSSB Water Billing & Usage** (displays the bundled blue water meter droplet icon).
-3. Fill in your connection details:
+3. Enter **only your RR Number(s)** (no user account or password needed):
    - **BWSSB Account ID / RR Number(s)**: Enter one RR Number (\`${primaryRr}\`) or comma-separated multiple IDs (\`${accounts.join(', ')}\`).
    - **Account Group Label (optional)**: e.g. \`Home & Rental Meters\`.
-   - **Connection Mode**: Choose **OWC Consumer Portal** (\`owc.bwssb.gov.in\`), **Sajala Quick Pay** (\`bwsajala.karnataka.gov.in\`), or **BBPS / Self-Hosted JSON Bridge**.
-   - **Credentials / Bridge URL**: Enter your OWC portal username & password (or BBPS JSON bridge endpoint).
    - **Polling Interval**: Defaults to \`${scanHours} hours\` (configurable \`1–24 h\`).
    - **High Usage Alert Threshold**: Defaults to \`${thresholdKl} kL\` (\`1 kL = 1,000 L\`).
-4. Click **Submit**. Home Assistant validates live connectivity and creates a separate Device for each Account ID.
+4. Click **Submit**. Home Assistant automatically fetches water bill & meter reading details via BWSSB Quick Pay by RR Number and creates a separate Device for each Account ID.
 
 ---
 
@@ -759,7 +757,7 @@ export function generateIntegrationFiles(opts: IntegrationConfigOptions): Integr
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
   "requirements": ["aiohttp>=3.9.0", "beautifulsoup4>=4.12.0"],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }
 `;
 
@@ -782,22 +780,24 @@ CONF_BRIDGE_TOKEN = "bridge_token"
 CONF_SCAN_INTERVAL = "scan_interval_hours"
 CONF_HIGH_USAGE_THRESHOLD = "high_usage_threshold_kl"
 
+AUTH_MODE_PUBLIC = "public_rr"
 AUTH_MODE_OWC = "owc_portal"
 AUTH_MODE_SAJALA = "sajala_otp"
 AUTH_MODE_BBPS = "bbps_bridge"
 
-DEFAULT_AUTH_MODE = "${opts.authMode}"
+DEFAULT_AUTH_MODE = "${opts.authMode || 'public_rr'}"
 DEFAULT_SCAN_INTERVAL_HOURS = ${scanHours}
 DEFAULT_HIGH_USAGE_THRESHOLD_KL = ${thresholdKl}.0
 
+SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+SAJALA_QUICKPAY_HTTP_URL = "http://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 OWC_BASE_URL = "https://owc.bwssb.gov.in"
 OWC_LOGIN_URL = f"{OWC_BASE_URL}/"
-SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(hours=DEFAULT_SCAN_INTERVAL_HOURS)
 `;
 
-  const apiPy = `"""Async API client for connecting to BWSSB and fetching water bill & meter details."""
+  const apiPy = `"""Async API client for fetching BWSSB water bill & meter details by RR Number without login."""
 
 from __future__ import annotations
 
@@ -805,6 +805,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import logging
 import re
+import ssl
 from typing import Any
 
 import aiohttp
@@ -812,25 +813,31 @@ from bs4 import BeautifulSoup
 
 from .const import (
     AUTH_MODE_BBPS,
-    AUTH_MODE_OWC,
-    AUTH_MODE_SAJALA,
-    OWC_LOGIN_URL,
+    AUTH_MODE_PUBLIC,
+    SAJALA_QUICKPAY_HTTP_URL,
     SAJALA_QUICKPAY_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
+def _build_legacy_ssl_context() -> ssl.SSLContext:
+    """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
+    ctx = ssl.create_default_context()
+    ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
+    return ctx
+
+
 class BwssbApiError(Exception):
-    """Raised when the BWSSB portal returns an unexpected error."""
+    """Raised when BWSSB cannot be reached or returns an unexpected response."""
 
 
 class BwssbAuthError(BwssbApiError):
-    """Raised when portal credentials or authorization failed."""
+    """Raised when an optional relay bridge rejects its token."""
 
 
-class BwssbOtpError(BwssbAuthError):
-    """Raised when BWSSB Sajala requires interactive OTP verification."""
+class BwssbOtpError(BwssbApiError):
+    """Raised when BWSSB Sajala requests interactive OTP verification."""
 
 
 @dataclass
@@ -886,7 +893,7 @@ def _parse_date(value: str | None) -> date | None:
 
 
 def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
-    """Parse BWSSB Sajala ASP.NET or OWC HTML tables into bill & meter reading details."""
+    """Parse BWSSB Sajala ASP.NET HTML tables & labels into bill & meter reading details."""
     soup = BeautifulSoup(html, "html.parser")
     kv: dict[str, str] = {}
 
@@ -898,7 +905,7 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
             if key and val:
                 kv[key] = val
 
-    for el in soup.select("[id*='lbl'], [id*='txt']"):
+    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id]"):
         el_id = (el.get("id") or "").lower()
         text = el.get_text(" ", strip=True)
         if el_id and text:
@@ -976,24 +983,22 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
 
 
 class BwssbApiClient:
-    """Client that connects to BWSSB portals for one or multiple RR Account IDs."""
+    """RR-only client connecting directly to BWSSB Quick Pay without a user account."""
 
     def __init__(
         self,
         session: aiohttp.ClientSession,
-        auth_mode: str,
+        auth_mode: str = AUTH_MODE_PUBLIC,
         username: str | None = None,
         password: str | None = None,
         bridge_url: str | None = None,
         bridge_token: str | None = None,
     ) -> None:
         self._session = session
-        self._auth_mode = auth_mode
-        self._username = username
-        self._password = password
-        self._bridge_url = bridge_url
-        self._bridge_token = bridge_token
-        self._owc_authenticated = False
+        self._auth_mode = auth_mode or AUTH_MODE_PUBLIC
+        self._bridge_url = (bridge_url or "").strip() or None
+        self._bridge_token = (bridge_token or "").strip() or None
+        self._ssl_ctx = _build_legacy_ssl_context()
 
     async def async_fetch_accounts(self, rr_numbers: list[str]) -> dict[str, BwssbBillData]:
         """Fetch latest water bill & meter reading details for all configured RR Account IDs."""
@@ -1017,94 +1022,107 @@ class BwssbApiClient:
         return results
 
     async def async_fetch_bill(self, rr_number: str) -> BwssbBillData:
-        """Fetch latest BWSSB bill & meter reading details for a specific RR Account ID."""
+        """Fetch latest BWSSB bill & meter reading details using RR Number only (no login)."""
         rr = rr_number.strip().upper()
-        if self._auth_mode == AUTH_MODE_BBPS:
+        if self._bridge_url and self._auth_mode == AUTH_MODE_BBPS:
             return await self._fetch_via_bbps_bridge(rr)
-        if self._auth_mode == AUTH_MODE_SAJALA:
+
+        try:
             return await self._fetch_via_sajala_quickpay(rr)
-        return await self._fetch_via_owc_portal(rr)
+        except BwssbApiError:
+            if self._bridge_url:
+                return await self._fetch_via_bbps_bridge(rr)
+            raise
 
     async def _fetch_via_sajala_quickpay(self, rr_number: str) -> BwssbBillData:
-        """Load Sajala ASP.NET ViewState and submit RR Number lookup."""
+        """Load Sajala ASP.NET ViewState dynamically and submit RR Number without user login."""
         headers = {
-            "User-Agent": "HomeAssistant-BWSSB/1.1",
-            "Accept": "text/html,application/xhtml+xml",
-        }
-        try:
-            async with self._session.get(SAJALA_QUICKPAY_URL, headers=headers, timeout=20) as resp:
-                if resp.status >= 400:
-                    raise BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
-                landing_html = await resp.text()
-        except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BWSSB Sajala portal: {err}") from err
-
-        soup = BeautifulSoup(landing_html, "html.parser")
-        viewstate = soup.find("input", {"name": "__VIEWSTATE"})
-        eventvalidation = soup.find("input", {"name": "__EVENTVALIDATION"})
-        viewstategen = soup.find("input", {"name": "__VIEWSTATEGENERATOR"})
-
-        if not viewstate:
-            raise BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
-
-        payload: dict[str, str] = {
-            "__VIEWSTATE": viewstate.get("value", ""),
-            "__EVENTVALIDATION": eventvalidation.get("value", "") if eventvalidation else "",
-            "__VIEWSTATEGENERATOR": viewstategen.get("value", "") if viewstategen else "",
-            "ctl00$ContentPlaceHolder1$txtRRNo": rr_number,
-            "ctl00$ContentPlaceHolder1$btnSubmit": "Submit",
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
 
-        async with self._session.post(
-            SAJALA_QUICKPAY_URL, data=payload, headers=headers, timeout=25
-        ) as post_resp:
-            if post_resp.status >= 400:
-                raise BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
-            result_html = await post_resp.text()
+        last_err: Exception | None = None
+        for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
+            ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
+            try:
+                async with self._session.get(
+                    target_url, headers=headers, ssl=ssl_arg, timeout=15
+                ) as resp:
+                    if resp.status >= 400:
+                        last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
+                        continue
+                    landing_html = await resp.text()
+            except aiohttp.ClientError as err:
+                last_err = BwssbApiError(f"Unable to reach BWSSB Sajala Quick Pay: {err}")
+                continue
 
-        if "enter otp" in result_html.lower() and "lblbillamount" not in result_html.lower():
-            raise BwssbOtpError(
-                "BWSSB Sajala requested OTP verification; use OWC portal login or BBPS bridge for unattended polling"
-            )
+            soup = BeautifulSoup(landing_html, "html.parser")
+            payload: dict[str, str] = {}
+            for hidden in soup.select("input[type='hidden'][name]"):
+                name = hidden.get("name")
+                if name:
+                    payload[name] = hidden.get("value", "")
 
-        return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+            if "__VIEWSTATE" not in payload:
+                last_err = BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
+                continue
 
-    async def _fetch_via_owc_portal(self, rr_number: str) -> BwssbBillData:
-        """Authenticate against owc.bwssb.gov.in consumer portal and fetch account bill & meter readings."""
-        if not self._username or not self._password:
-            raise BwssbAuthError("OWC portal username and password are required")
+            rr_field = None
+            for inp in soup.select("input[name]"):
+                inp_type = (inp.get("type") or "text").lower()
+                if inp_type in ("hidden", "submit", "button", "checkbox", "radio"):
+                    continue
+                ident = f"{inp.get('name', '')} {inp.get('id', '')} {inp.get('placeholder', '')}".lower()
+                if "rr" in ident or "txt" in ident:
+                    rr_field = inp.get("name")
+                    break
 
-        headers = {"User-Agent": "HomeAssistant-BWSSB/1.1"}
-        try:
-            async with self._session.get(OWC_LOGIN_URL, headers=headers, timeout=20) as resp:
-                if resp.status >= 400:
-                    raise BwssbApiError(f"OWC portal returned HTTP {resp.status}")
-                login_page = await resp.text()
-        except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BWSSB OWC portal: {err}") from err
+            submit_field = None
+            submit_val = "Submit"
+            for btn in soup.select("input[type='submit'][name], button[type='submit'][name]"):
+                bname = btn.get("name")
+                if bname:
+                    submit_field = bname
+                    submit_val = btn.get("value") or btn.get_text(strip=True) or "Submit"
+                    break
 
-        soup = BeautifulSoup(login_page, "html.parser")
-        csrf_input = soup.find("input", {"name": re.compile(r"csrf|token|__RequestVerificationToken", re.I)})
-        form_data: dict[str, Any] = {
-            "username": self._username,
-            "password": self._password,
-            "rr_number": rr_number,
-        }
-        if csrf_input and csrf_input.get("name"):
-            form_data[csrf_input["name"]] = csrf_input.get("value", "")
+            payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
+            payload[submit_field or "ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
 
-        async with self._session.post(OWC_LOGIN_URL, data=form_data, headers=headers, timeout=25) as auth_resp:
-            html = await auth_resp.text()
-            if auth_resp.status in (401, 403) or "invalid credentials" in html.lower():
-                raise BwssbAuthError("Invalid BWSSB OWC portal credentials")
+            post_headers = {
+                **headers,
+                "Referer": target_url,
+                "Origin": "https://bwsajala.karnataka.gov.in" if target_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
+            }
+            try:
+                async with self._session.post(
+                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=20
+                ) as post_resp:
+                    if post_resp.status >= 400:
+                        last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
+                        continue
+                    result_html = await post_resp.text()
+            except aiohttp.ClientError as err:
+                last_err = BwssbApiError(f"Sajala lookup request failed: {err}")
+                continue
 
-        self._owc_authenticated = True
-        return parse_bwssb_html(html, rr_number, "owc_portal")
+            lower = result_html.lower()
+            if ("enter otp" in lower or "verify otp" in lower) and "lblbillamount" not in lower:
+                raise BwssbOtpError(
+                    "BWSSB Sajala requested OTP verification; add an optional Relay/BBPS URL under Configure if needed."
+                )
+
+            return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+
+        raise last_err or BwssbApiError("Unable to reach BWSSB Sajala Quick Pay")
 
     async def _fetch_via_bbps_bridge(self, rr_number: str) -> BwssbBillData:
-        """Fetch normalized water bill and meter reading JSON for rr_number from bridge endpoint."""
+        """Fetch normalized water bill and meter reading JSON for rr_number from optional bridge URL."""
         if not self._bridge_url:
-            raise BwssbApiError("BBPS bridge URL is not configured")
+            raise BwssbApiError("Optional Relay / BBPS bridge URL is not configured")
 
         headers = {"Accept": "application/json"}
         if self._bridge_token:
@@ -1118,45 +1136,46 @@ class BwssbApiClient:
                 timeout=20,
             ) as resp:
                 if resp.status in (401, 403):
-                    raise BwssbAuthError("BBPS bridge rejected authentication token")
+                    raise BwssbAuthError("Relay / BBPS bridge rejected authentication token")
                 if resp.status >= 400:
-                    raise BwssbApiError(f"BBPS bridge returned HTTP {resp.status}")
+                    raise BwssbApiError(f"Relay / BBPS bridge returned HTTP {resp.status}")
                 data = await resp.json()
         except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BBPS bridge: {err}") from err
+            raise BwssbApiError(f"Unable to reach Relay / BBPS bridge: {err}") from err
 
-        cons_kl = float(data.get("consumptionKl", data.get("consumption_kl", 0)))
-        prev_m3 = float(data.get("previousReadingM3", data.get("previous_reading_m3", 0)))
-        curr_m3 = float(data.get("currentReadingM3", data.get("current_reading_m3", 0)))
+        bill_src = data.get("record") if isinstance(data.get("record"), dict) else data
+        cons_kl = float(bill_src.get("consumptionKl", bill_src.get("consumption_kl", 0)))
+        prev_m3 = float(bill_src.get("previousReadingM3", bill_src.get("previous_reading_m3", 0)))
+        curr_m3 = float(bill_src.get("currentReadingM3", bill_src.get("current_reading_m3", 0)))
         if prev_m3 >= 100000:
             prev_m3 = round(prev_m3 / 1000.0, 3)
         if curr_m3 >= 100000:
             curr_m3 = round(curr_m3 / 1000.0, 3)
 
         return BwssbBillData(
-            rr_number=data.get("rrNumber", rr_number),
-            consumer_name=data.get("consumerName", f"BWSSB {rr_number}"),
-            consumer_number=data.get("consumerNumber"),
-            sub_division=data.get("subDivision"),
-            bill_number=data.get("billNumber", f"BW-{rr_number}"),
-            bill_date=_parse_date(data.get("billDate")),
-            due_date=_parse_date(data.get("dueDate")),
+            rr_number=bill_src.get("rrNumber", rr_number),
+            consumer_name=bill_src.get("consumerName", f"BWSSB {rr_number}"),
+            consumer_number=bill_src.get("consumerNumber"),
+            sub_division=bill_src.get("subDivision"),
+            bill_number=bill_src.get("billNumber", f"BW-{rr_number}"),
+            bill_date=_parse_date(bill_src.get("billDate")),
+            due_date=_parse_date(bill_src.get("dueDate")),
             previous_reading_m3=prev_m3,
             current_reading_m3=curr_m3,
             consumption_kl=cons_kl,
-            consumption_litres=float(data.get("consumptionLitres", cons_kl * 1000)),
-            water_charges=float(data.get("waterCharges", 0)),
-            sanitary_charges=float(data.get("sanitaryCharges", 0)),
-            borewell_charges=float(data.get("borewellCharges", 0)),
-            meter_charges=float(data.get("meterCharges", 50)),
-            arrears=float(data.get("arrears", 0)),
-            total_bill_amount=float(data.get("totalBillAmount", 0)),
-            amount_after_due_date=data.get("amountAfterDueDate"),
-            last_payment_amount=float(data.get("lastPaymentAmount", 0)),
-            last_payment_date=_parse_date(data.get("lastPaymentDate")),
-            device_number=data.get("deviceNumber"),
-            status=data.get("status", "Due"),
-            tariff_category=data.get("category", "Domestic"),
+            consumption_litres=float(bill_src.get("consumptionLitres", cons_kl * 1000)),
+            water_charges=float(bill_src.get("waterCharges", 0)),
+            sanitary_charges=float(bill_src.get("sanitaryCharges", 0)),
+            borewell_charges=float(bill_src.get("borewellCharges", 0)),
+            meter_charges=float(bill_src.get("meterCharges", 50)),
+            arrears=float(bill_src.get("arrears", 0)),
+            total_bill_amount=float(bill_src.get("totalBillAmount", 0)),
+            amount_after_due_date=bill_src.get("amountAfterDueDate"),
+            last_payment_amount=float(bill_src.get("lastPaymentAmount", 0)),
+            last_payment_date=_parse_date(bill_src.get("lastPaymentDate")),
+            device_number=bill_src.get("deviceNumber"),
+            status=bill_src.get("status", "Due"),
+            tariff_category=bill_src.get("category", "Domestic"),
             raw_source="bbps_bridge",
         )
 `;
@@ -1298,7 +1317,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 `;
 
-  const configFlowPy = `"""Config flow for post-install multi-account BWSSB Water Billing & Usage setup."""
+  const configFlowPy = `"""Config flow for post-install RR-only multi-account BWSSB Water Billing & Usage setup."""
 
 from __future__ import annotations
 
@@ -1315,19 +1334,15 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import BwssbApiClient, BwssbApiError, BwssbAuthError, BwssbOtpError
 from .const import (
     AUTH_MODE_BBPS,
-    AUTH_MODE_OWC,
-    AUTH_MODE_SAJALA,
+    AUTH_MODE_PUBLIC,
     CONF_ACCOUNT_LABEL,
     CONF_AUTH_MODE,
     CONF_BRIDGE_TOKEN,
     CONF_BRIDGE_URL,
     CONF_HIGH_USAGE_THRESHOLD,
-    CONF_PASSWORD,
     CONF_RR_NUMBER,
     CONF_RR_NUMBERS,
     CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
-    DEFAULT_AUTH_MODE,
     DEFAULT_HIGH_USAGE_THRESHOLD_KL,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
@@ -1356,23 +1371,21 @@ def _parse_rr_numbers(raw: str) -> tuple[list[str], list[str]]:
 
 
 class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle post-install Add Integration setup for one or multiple BWSSB Account IDs."""
+    """Handle post-install RR-only Add Integration setup without user account login."""
 
     VERSION = 1
 
-    def __init__(self) -> None:
-        self._reauth_entry: config_entries.ConfigEntry | None = None
-
     async def _async_validate_connection(self, data: dict[str, Any], rr_numbers: list[str]) -> dict[str, str]:
-        """Connect to the chosen BWSSB source and confirm bill & meter reading retrieval."""
+        """Connect automatically by RR Number and verify bill & meter reading retrieval."""
         errors: dict[str, str] = {}
         session = async_get_clientsession(self.hass)
+        bridge_url = (data.get(CONF_BRIDGE_URL) or "").strip() or None
+        auth_mode = AUTH_MODE_BBPS if bridge_url else AUTH_MODE_PUBLIC
+
         client = BwssbApiClient(
             session=session,
-            auth_mode=data[CONF_AUTH_MODE],
-            username=data.get(CONF_USERNAME),
-            password=data.get(CONF_PASSWORD),
-            bridge_url=data.get(CONF_BRIDGE_URL),
+            auth_mode=auth_mode,
+            bridge_url=bridge_url,
             bridge_token=data.get(CONF_BRIDGE_TOKEN),
         )
         try:
@@ -1407,6 +1420,7 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                     entry_data = {
                         **user_input,
+                        CONF_AUTH_MODE: AUTH_MODE_PUBLIC,
                         CONF_RR_NUMBERS: valid_rrs,
                         CONF_RR_NUMBER: valid_rrs[0],
                     }
@@ -1416,17 +1430,6 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(CONF_RR_NUMBERS, default=""): str,
                 vol.Optional(CONF_ACCOUNT_LABEL, default=""): str,
-                vol.Required(CONF_AUTH_MODE, default=DEFAULT_AUTH_MODE): vol.In(
-                    {
-                        AUTH_MODE_OWC: "OWC Consumer Portal (owc.bwssb.gov.in)",
-                        AUTH_MODE_SAJALA: "Sajala Quick Pay (bwsajala.karnataka.gov.in)",
-                        AUTH_MODE_BBPS: "BBPS / Self-Hosted JSON Bridge",
-                    }
-                ),
-                vol.Optional(CONF_USERNAME): str,
-                vol.Optional(CONF_PASSWORD): str,
-                vol.Optional(CONF_BRIDGE_URL): str,
-                vol.Optional(CONF_BRIDGE_TOKEN): str,
                 vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_HOURS): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=24)
                 ),
@@ -1437,35 +1440,6 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
-    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """Handle re-authentication when portal credentials or bridge token expire."""
-        self._reauth_entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
-        return await self.async_step_reauth_confirm()
-
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        errors: dict[str, str] = {}
-        assert self._reauth_entry is not None
-        existing = self._reauth_entry.data
-        rr_numbers = existing.get(CONF_RR_NUMBERS, [existing.get(CONF_RR_NUMBER, "")])
-
-        if user_input is not None:
-            merged = {**existing, **user_input}
-            errors = await self._async_validate_connection(merged, rr_numbers)
-            if not errors:
-                self.hass.config_entries.async_update_entry(self._reauth_entry, data=merged)
-                await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
-                return self.async_abort(reason="reauth_successful")
-
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_USERNAME, default=existing.get(CONF_USERNAME, "")): str,
-                vol.Optional(CONF_PASSWORD, default=""): str,
-                vol.Optional(CONF_BRIDGE_URL, default=existing.get(CONF_BRIDGE_URL, "")): str,
-                vol.Optional(CONF_BRIDGE_TOKEN, default=""): str,
-            }
-        )
-        return self.async_show_form(step_id="reauth_confirm", data_schema=schema, errors=errors)
-
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
@@ -1473,7 +1447,7 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
-    """Manage Account IDs (add/remove RR Numbers), polling cadence, and alert thresholds post-setup."""
+    """Manage Account IDs, polling cadence, alert thresholds, and optional relay URL post-setup."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._entry = config_entry
@@ -1491,8 +1465,10 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
             if not valid_rrs or invalid_rrs:
                 errors[CONF_RR_NUMBERS] = "invalid_rr_number"
             else:
+                bridge_url = (user_input.get(CONF_BRIDGE_URL) or "").strip()
                 options_payload = {
                     **user_input,
+                    CONF_AUTH_MODE: AUTH_MODE_BBPS if bridge_url else AUTH_MODE_PUBLIC,
                     CONF_RR_NUMBERS: valid_rrs,
                 }
                 return self.async_create_entry(title="", data=options_payload)
@@ -1505,27 +1481,21 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_HIGH_USAGE_THRESHOLD,
             self._entry.data.get(CONF_HIGH_USAGE_THRESHOLD, DEFAULT_HIGH_USAGE_THRESHOLD_KL),
         )
-        current_mode = self._entry.options.get(
-            CONF_AUTH_MODE,
-            self._entry.data.get(CONF_AUTH_MODE, DEFAULT_AUTH_MODE),
+        current_bridge = self._entry.options.get(
+            CONF_BRIDGE_URL,
+            self._entry.data.get(CONF_BRIDGE_URL, ""),
         )
 
         schema = vol.Schema(
             {
                 vol.Required(CONF_RR_NUMBERS, default=current_rr_str): str,
-                vol.Required(CONF_AUTH_MODE, default=current_mode): vol.In(
-                    {
-                        AUTH_MODE_OWC: "OWC Consumer Portal (owc.bwssb.gov.in)",
-                        AUTH_MODE_SAJALA: "Sajala Quick Pay (bwsajala.karnataka.gov.in)",
-                        AUTH_MODE_BBPS: "BBPS / Self-Hosted JSON Bridge",
-                    }
-                ),
                 vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=24)
                 ),
                 vol.Required(CONF_HIGH_USAGE_THRESHOLD, default=current_threshold): vol.All(
                     vol.Coerce(float), vol.Range(min=5.0, max=5000.0)
                 ),
+                vol.Optional(CONF_BRIDGE_URL, default=current_bridge or ""): str,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
@@ -1852,51 +1822,35 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
     "step": {
       "user": {
         "title": "Add BWSSB Water Account(s)",
-        "description": "Enter one or multiple comma-separated BWSSB Account IDs (RR Numbers, e.g. N-353449, E448219). Home Assistant connects right away to verify water bill and meter reading access. Repeat Add Integration anytime to link accounts with separate logins.",
+        "description": "Enter one or multiple comma-separated BWSSB RR Numbers (e.g. N-353449, E448219). No user account or password is required — Home Assistant automatically fetches your water bill and meter readings by RR Number.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
           "account_label": "Account Group Label (optional)",
-          "auth_mode": "Connection Mode",
-          "username": "OWC Portal Username / Mobile",
-          "password": "OWC Portal Password",
-          "bridge_url": "BBPS / Self-Hosted Bridge URL",
-          "bridge_token": "Bridge Bearer Token (optional)",
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Re-authenticate BWSSB Connection",
-        "description": "Update your BWSSB OWC portal credentials or BBPS bridge token to resume bill and meter reading updates.",
-        "data": {
-          "username": "OWC Portal Username / Mobile",
-          "password": "OWC Portal Password",
-          "bridge_url": "BBPS / Self-Hosted Bridge URL",
-          "bridge_token": "Bridge Bearer Token (optional)"
         }
       }
     },
     "error": {
       "invalid_rr_number": "Enter one or more valid BWSSB RR Numbers (5–14 alphanumeric characters with at least 4 digits, separated by commas).",
-      "invalid_auth": "BWSSB portal rejected the username/password or bridge token.",
-      "otp_required": "BWSSB Sajala requested an interactive OTP; use OWC Consumer Portal credentials or a BBPS bridge for unattended polling.",
-      "cannot_connect": "Could not connect to BWSSB to fetch bill and meter reading details."
+      "invalid_auth": "Optional Relay / BBPS bridge rejected the token.",
+      "otp_required": "BWSSB Sajala Quick Pay requested OTP verification for unattended lookup.",
+      "cannot_connect": "Could not connect to BWSSB Quick Pay to fetch bill and meter reading details for this RR Number."
     },
     "abort": {
-      "already_configured": "These BWSSB Account IDs are already configured.",
-      "reauth_successful": "BWSSB credentials updated successfully."
+      "already_configured": "These BWSSB Account IDs are already configured."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Manage BWSSB Account IDs & Polling",
-        "description": "Add or remove comma-separated RR Numbers or adjust polling and usage alert settings.",
+        "description": "Add or remove comma-separated RR Numbers, adjust polling and alert thresholds, or attach an optional Relay / BBPS URL.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
-          "auth_mode": "Connection Mode",
           "scan_interval_hours": "Polling Interval (Hours)",
-          "high_usage_threshold_kl": "High Usage Alert Threshold (kL)"
+          "high_usage_threshold_kl": "High Usage Alert Threshold (kL)",
+          "bridge_url": "Optional Relay / BBPS JSON URL"
         }
       }
     },
@@ -1981,7 +1935,7 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
       path: 'custom_components/bwssb/config_flow.py',
       name: 'config_flow.py',
       language: 'python',
-      description: 'Post-install Add Integration ConfigFlow, connection validation, Reauth, and OptionsFlow',
+      description: 'Post-install RR-only Add Integration ConfigFlow and Manage Accounts OptionsFlow',
       content: configFlowPy,
     },
     {
@@ -2023,7 +1977,7 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
       path: 'custom_components/bwssb/strings.json',
       name: 'strings.json',
       language: 'json',
-      description: 'Add Integration, Reauth, and Manage Accounts form labels and error messages',
+      description: 'Add Integration and Manage Accounts form labels and error messages',
       content: stringsJson,
     },
     {

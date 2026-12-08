@@ -1,4 +1,4 @@
-"""Async API client for connecting to BWSSB and fetching water bill & meter details."""
+"""Async API client for fetching BWSSB water bill & meter details by RR Number without login."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import logging
 import re
+import ssl
 from typing import Any
 
 import aiohttp
@@ -13,25 +14,31 @@ from bs4 import BeautifulSoup
 
 from .const import (
     AUTH_MODE_BBPS,
-    AUTH_MODE_OWC,
-    AUTH_MODE_SAJALA,
-    OWC_LOGIN_URL,
+    AUTH_MODE_PUBLIC,
+    SAJALA_QUICKPAY_HTTP_URL,
     SAJALA_QUICKPAY_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
+def _build_legacy_ssl_context() -> ssl.SSLContext:
+    """Create an SSL context compatible with Karnataka .gov.in IIS servers under OpenSSL 3."""
+    ctx = ssl.create_default_context()
+    ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
+    return ctx
+
+
 class BwssbApiError(Exception):
-    """Raised when the BWSSB portal returns an unexpected error."""
+    """Raised when BWSSB cannot be reached or returns an unexpected response."""
 
 
 class BwssbAuthError(BwssbApiError):
-    """Raised when portal credentials or authorization failed."""
+    """Raised when an optional relay bridge rejects its token."""
 
 
-class BwssbOtpError(BwssbAuthError):
-    """Raised when BWSSB Sajala requires interactive OTP verification."""
+class BwssbOtpError(BwssbApiError):
+    """Raised when BWSSB Sajala requests interactive OTP verification."""
 
 
 @dataclass
@@ -87,7 +94,7 @@ def _parse_date(value: str | None) -> date | None:
 
 
 def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
-    """Parse BWSSB Sajala ASP.NET or OWC HTML tables into bill & meter reading details."""
+    """Parse BWSSB Sajala ASP.NET HTML tables & labels into bill & meter reading details."""
     soup = BeautifulSoup(html, "html.parser")
     kv: dict[str, str] = {}
 
@@ -99,7 +106,7 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
             if key and val:
                 kv[key] = val
 
-    for el in soup.select("[id*='lbl'], [id*='txt']"):
+    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id]"):
         el_id = (el.get("id") or "").lower()
         text = el.get_text(" ", strip=True)
         if el_id and text:
@@ -177,24 +184,22 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
 
 
 class BwssbApiClient:
-    """Client that connects to BWSSB portals for one or multiple RR Account IDs."""
+    """RR-only client connecting directly to BWSSB Quick Pay without a user account."""
 
     def __init__(
         self,
         session: aiohttp.ClientSession,
-        auth_mode: str,
+        auth_mode: str = AUTH_MODE_PUBLIC,
         username: str | None = None,
         password: str | None = None,
         bridge_url: str | None = None,
         bridge_token: str | None = None,
     ) -> None:
         self._session = session
-        self._auth_mode = auth_mode
-        self._username = username
-        self._password = password
-        self._bridge_url = bridge_url
-        self._bridge_token = bridge_token
-        self._owc_authenticated = False
+        self._auth_mode = auth_mode or AUTH_MODE_PUBLIC
+        self._bridge_url = (bridge_url or "").strip() or None
+        self._bridge_token = (bridge_token or "").strip() or None
+        self._ssl_ctx = _build_legacy_ssl_context()
 
     async def async_fetch_accounts(self, rr_numbers: list[str]) -> dict[str, BwssbBillData]:
         """Fetch latest water bill & meter reading details for all configured RR Account IDs."""
@@ -218,94 +223,107 @@ class BwssbApiClient:
         return results
 
     async def async_fetch_bill(self, rr_number: str) -> BwssbBillData:
-        """Fetch latest BWSSB bill & meter reading details for a specific RR Account ID."""
+        """Fetch latest BWSSB bill & meter reading details using RR Number only (no login)."""
         rr = rr_number.strip().upper()
-        if self._auth_mode == AUTH_MODE_BBPS:
+        if self._bridge_url and self._auth_mode == AUTH_MODE_BBPS:
             return await self._fetch_via_bbps_bridge(rr)
-        if self._auth_mode == AUTH_MODE_SAJALA:
+
+        try:
             return await self._fetch_via_sajala_quickpay(rr)
-        return await self._fetch_via_owc_portal(rr)
+        except BwssbApiError:
+            if self._bridge_url:
+                return await self._fetch_via_bbps_bridge(rr)
+            raise
 
     async def _fetch_via_sajala_quickpay(self, rr_number: str) -> BwssbBillData:
-        """Load Sajala ASP.NET ViewState and submit RR Number lookup."""
+        """Load Sajala ASP.NET ViewState dynamically and submit RR Number without user login."""
         headers = {
-            "User-Agent": "HomeAssistant-BWSSB/1.1",
-            "Accept": "text/html,application/xhtml+xml",
-        }
-        try:
-            async with self._session.get(SAJALA_QUICKPAY_URL, headers=headers, timeout=20) as resp:
-                if resp.status >= 400:
-                    raise BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
-                landing_html = await resp.text()
-        except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BWSSB Sajala portal: {err}") from err
-
-        soup = BeautifulSoup(landing_html, "html.parser")
-        viewstate = soup.find("input", {"name": "__VIEWSTATE"})
-        eventvalidation = soup.find("input", {"name": "__EVENTVALIDATION"})
-        viewstategen = soup.find("input", {"name": "__VIEWSTATEGENERATOR"})
-
-        if not viewstate:
-            raise BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
-
-        payload: dict[str, str] = {
-            "__VIEWSTATE": viewstate.get("value", ""),
-            "__EVENTVALIDATION": eventvalidation.get("value", "") if eventvalidation else "",
-            "__VIEWSTATEGENERATOR": viewstategen.get("value", "") if viewstategen else "",
-            "ctl00$ContentPlaceHolder1$txtRRNo": rr_number,
-            "ctl00$ContentPlaceHolder1$btnSubmit": "Submit",
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
 
-        async with self._session.post(
-            SAJALA_QUICKPAY_URL, data=payload, headers=headers, timeout=25
-        ) as post_resp:
-            if post_resp.status >= 400:
-                raise BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
-            result_html = await post_resp.text()
+        last_err: Exception | None = None
+        for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
+            ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
+            try:
+                async with self._session.get(
+                    target_url, headers=headers, ssl=ssl_arg, timeout=15
+                ) as resp:
+                    if resp.status >= 400:
+                        last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
+                        continue
+                    landing_html = await resp.text()
+            except aiohttp.ClientError as err:
+                last_err = BwssbApiError(f"Unable to reach BWSSB Sajala Quick Pay: {err}")
+                continue
 
-        if "enter otp" in result_html.lower() and "lblbillamount" not in result_html.lower():
-            raise BwssbOtpError(
-                "BWSSB Sajala requested OTP verification; use OWC portal login or BBPS bridge for unattended polling"
-            )
+            soup = BeautifulSoup(landing_html, "html.parser")
+            payload: dict[str, str] = {}
+            for hidden in soup.select("input[type='hidden'][name]"):
+                name = hidden.get("name")
+                if name:
+                    payload[name] = hidden.get("value", "")
 
-        return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+            if "__VIEWSTATE" not in payload:
+                last_err = BwssbApiError("Sajala portal did not return ASP.NET __VIEWSTATE token")
+                continue
 
-    async def _fetch_via_owc_portal(self, rr_number: str) -> BwssbBillData:
-        """Authenticate against owc.bwssb.gov.in consumer portal and fetch account bill & meter readings."""
-        if not self._username or not self._password:
-            raise BwssbAuthError("OWC portal username and password are required")
+            rr_field = None
+            for inp in soup.select("input[name]"):
+                inp_type = (inp.get("type") or "text").lower()
+                if inp_type in ("hidden", "submit", "button", "checkbox", "radio"):
+                    continue
+                ident = f"{inp.get('name', '')} {inp.get('id', '')} {inp.get('placeholder', '')}".lower()
+                if "rr" in ident or "txt" in ident:
+                    rr_field = inp.get("name")
+                    break
 
-        headers = {"User-Agent": "HomeAssistant-BWSSB/1.1"}
-        try:
-            async with self._session.get(OWC_LOGIN_URL, headers=headers, timeout=20) as resp:
-                if resp.status >= 400:
-                    raise BwssbApiError(f"OWC portal returned HTTP {resp.status}")
-                login_page = await resp.text()
-        except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BWSSB OWC portal: {err}") from err
+            submit_field = None
+            submit_val = "Submit"
+            for btn in soup.select("input[type='submit'][name], button[type='submit'][name]"):
+                bname = btn.get("name")
+                if bname:
+                    submit_field = bname
+                    submit_val = btn.get("value") or btn.get_text(strip=True) or "Submit"
+                    break
 
-        soup = BeautifulSoup(login_page, "html.parser")
-        csrf_input = soup.find("input", {"name": re.compile(r"csrf|token|__RequestVerificationToken", re.I)})
-        form_data: dict[str, Any] = {
-            "username": self._username,
-            "password": self._password,
-            "rr_number": rr_number,
-        }
-        if csrf_input and csrf_input.get("name"):
-            form_data[csrf_input["name"]] = csrf_input.get("value", "")
+            payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
+            payload[submit_field or "ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
 
-        async with self._session.post(OWC_LOGIN_URL, data=form_data, headers=headers, timeout=25) as auth_resp:
-            html = await auth_resp.text()
-            if auth_resp.status in (401, 403) or "invalid credentials" in html.lower():
-                raise BwssbAuthError("Invalid BWSSB OWC portal credentials")
+            post_headers = {
+                **headers,
+                "Referer": target_url,
+                "Origin": "https://bwsajala.karnataka.gov.in" if target_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
+            }
+            try:
+                async with self._session.post(
+                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=20
+                ) as post_resp:
+                    if post_resp.status >= 400:
+                        last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
+                        continue
+                    result_html = await post_resp.text()
+            except aiohttp.ClientError as err:
+                last_err = BwssbApiError(f"Sajala lookup request failed: {err}")
+                continue
 
-        self._owc_authenticated = True
-        return parse_bwssb_html(html, rr_number, "owc_portal")
+            lower = result_html.lower()
+            if ("enter otp" in lower or "verify otp" in lower) and "lblbillamount" not in lower:
+                raise BwssbOtpError(
+                    "BWSSB Sajala requested OTP verification; add an optional Relay/BBPS URL under Configure if needed."
+                )
+
+            return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+
+        raise last_err or BwssbApiError("Unable to reach BWSSB Sajala Quick Pay")
 
     async def _fetch_via_bbps_bridge(self, rr_number: str) -> BwssbBillData:
-        """Fetch normalized water bill and meter reading JSON for rr_number from bridge endpoint."""
+        """Fetch normalized water bill and meter reading JSON for rr_number from optional bridge URL."""
         if not self._bridge_url:
-            raise BwssbApiError("BBPS bridge URL is not configured")
+            raise BwssbApiError("Optional Relay / BBPS bridge URL is not configured")
 
         headers = {"Accept": "application/json"}
         if self._bridge_token:
@@ -319,44 +337,45 @@ class BwssbApiClient:
                 timeout=20,
             ) as resp:
                 if resp.status in (401, 403):
-                    raise BwssbAuthError("BBPS bridge rejected authentication token")
+                    raise BwssbAuthError("Relay / BBPS bridge rejected authentication token")
                 if resp.status >= 400:
-                    raise BwssbApiError(f"BBPS bridge returned HTTP {resp.status}")
+                    raise BwssbApiError(f"Relay / BBPS bridge returned HTTP {resp.status}")
                 data = await resp.json()
         except aiohttp.ClientError as err:
-            raise BwssbApiError(f"Unable to reach BBPS bridge: {err}") from err
+            raise BwssbApiError(f"Unable to reach Relay / BBPS bridge: {err}") from err
 
-        cons_kl = float(data.get("consumptionKl", data.get("consumption_kl", 0)))
-        prev_m3 = float(data.get("previousReadingM3", data.get("previous_reading_m3", 0)))
-        curr_m3 = float(data.get("currentReadingM3", data.get("current_reading_m3", 0)))
+        bill_src = data.get("record") if isinstance(data.get("record"), dict) else data
+        cons_kl = float(bill_src.get("consumptionKl", bill_src.get("consumption_kl", 0)))
+        prev_m3 = float(bill_src.get("previousReadingM3", bill_src.get("previous_reading_m3", 0)))
+        curr_m3 = float(bill_src.get("currentReadingM3", bill_src.get("current_reading_m3", 0)))
         if prev_m3 >= 100000:
             prev_m3 = round(prev_m3 / 1000.0, 3)
         if curr_m3 >= 100000:
             curr_m3 = round(curr_m3 / 1000.0, 3)
 
         return BwssbBillData(
-            rr_number=data.get("rrNumber", rr_number),
-            consumer_name=data.get("consumerName", f"BWSSB {rr_number}"),
-            consumer_number=data.get("consumerNumber"),
-            sub_division=data.get("subDivision"),
-            bill_number=data.get("billNumber", f"BW-{rr_number}"),
-            bill_date=_parse_date(data.get("billDate")),
-            due_date=_parse_date(data.get("dueDate")),
+            rr_number=bill_src.get("rrNumber", rr_number),
+            consumer_name=bill_src.get("consumerName", f"BWSSB {rr_number}"),
+            consumer_number=bill_src.get("consumerNumber"),
+            sub_division=bill_src.get("subDivision"),
+            bill_number=bill_src.get("billNumber", f"BW-{rr_number}"),
+            bill_date=_parse_date(bill_src.get("billDate")),
+            due_date=_parse_date(bill_src.get("dueDate")),
             previous_reading_m3=prev_m3,
             current_reading_m3=curr_m3,
             consumption_kl=cons_kl,
-            consumption_litres=float(data.get("consumptionLitres", cons_kl * 1000)),
-            water_charges=float(data.get("waterCharges", 0)),
-            sanitary_charges=float(data.get("sanitaryCharges", 0)),
-            borewell_charges=float(data.get("borewellCharges", 0)),
-            meter_charges=float(data.get("meterCharges", 50)),
-            arrears=float(data.get("arrears", 0)),
-            total_bill_amount=float(data.get("totalBillAmount", 0)),
-            amount_after_due_date=data.get("amountAfterDueDate"),
-            last_payment_amount=float(data.get("lastPaymentAmount", 0)),
-            last_payment_date=_parse_date(data.get("lastPaymentDate")),
-            device_number=data.get("deviceNumber"),
-            status=data.get("status", "Due"),
-            tariff_category=data.get("category", "Domestic"),
+            consumption_litres=float(bill_src.get("consumptionLitres", cons_kl * 1000)),
+            water_charges=float(bill_src.get("waterCharges", 0)),
+            sanitary_charges=float(bill_src.get("sanitaryCharges", 0)),
+            borewell_charges=float(bill_src.get("borewellCharges", 0)),
+            meter_charges=float(bill_src.get("meterCharges", 50)),
+            arrears=float(bill_src.get("arrears", 0)),
+            total_bill_amount=float(bill_src.get("totalBillAmount", 0)),
+            amount_after_due_date=bill_src.get("amountAfterDueDate"),
+            last_payment_amount=float(bill_src.get("lastPaymentAmount", 0)),
+            last_payment_date=_parse_date(bill_src.get("lastPaymentDate")),
+            device_number=bill_src.get("deviceNumber"),
+            status=bill_src.get("status", "Due"),
+            tariff_category=bill_src.get("category", "Domestic"),
             raw_source="bbps_bridge",
         )

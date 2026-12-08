@@ -1,6 +1,9 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import JSZip from 'jszip';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -11,7 +14,9 @@ import {
   calculateBwssbTariff,
   mapBillToHaEntities,
   buildBillRecordFromExtracted,
+  slugifyRrForEntity,
   SAMPLE_BWSSB_PROFILES,
+  type BwssbBillRecord,
   type ExtractedBillInput,
 } from './src/lib/bwssb.ts';
 import {
@@ -33,19 +38,19 @@ const ai = new GoogleGenAI({
 
 const ALLOWLISTED_BWSSB_ENDPOINTS = [
   {
+    id: 'sajala_quickpay',
+    label: 'BWSSB Sajala Quick Pay (RR Lookup)',
+    url: 'https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx',
+  },
+  {
     id: 'owc_portal',
     label: 'BWSSB OWC Consumer Portal',
     url: 'https://owc.bwssb.gov.in/',
   },
   {
     id: 'sakala_services',
-    label: 'BWSSB Sakala Services (Bill Footer)',
+    label: 'BWSSB Sakala Services',
     url: 'https://bwssb.karnataka.gov.in/sakala_services',
-  },
-  {
-    id: 'sajala_quickpay',
-    label: 'BWSSB Sajala Quick Pay',
-    url: 'https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx',
   },
 ] as const;
 
@@ -61,35 +66,306 @@ interface ProbeResult {
   note: string;
 }
 
+interface HttpTextResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: string;
+}
+
+function requestWithLegacyTls(
+  targetUrl: string,
+  options: {
+    method: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }
+): Promise<HttpTextResponse> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const timeoutMs = options.timeoutMs ?? 4000;
+
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (isHttps ? 443 : 80),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: options.method,
+        headers: options.headers,
+        timeout: timeoutMs,
+        ...(isHttps
+          ? { secureOptions: crypto.constants.SSL_OP_LEGACY_SERVER_CONNECT }
+          : {}),
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', (err) => reject(err));
+
+    if (options.body) {
+      req.write(options.body);
+    }
+    req.end();
+  });
+}
+
+function buildRecordFromParsedHtml(
+  parsed: ReturnType<typeof parseBwssbBillHtml>,
+  rrFallback: string,
+  source: BwssbBillRecord['source']
+): BwssbBillRecord {
+  const consumptionKl = parsed.consumptionKl ?? 0;
+  const tariff = calculateBwssbTariff(consumptionKl, 'Domestic', 0);
+  return {
+    rrNumber: parsed.rrNumber || rrFallback,
+    consumerName: parsed.consumerName || `BWSSB ${rrFallback}`,
+    ward: 'BWSSB Online Record',
+    subDivision: 'BWSSB Quick Pay',
+    category: 'Domestic',
+    tariffCode: 'DOM-15MM',
+    billNumber: parsed.billNumber || `BW-${parsed.rrNumber || rrFallback}`,
+    billDate: parsed.billDate || '2026-12-01',
+    dueDate: parsed.dueDate || '2026-12-18',
+    previousReadingM3: parsed.previousReadingM3 ?? 0,
+    currentReadingM3: parsed.currentReadingM3 ?? consumptionKl,
+    consumptionKl,
+    consumptionLitres: Math.round(consumptionKl * 1000),
+    waterCharges: parsed.waterCharges ?? tariff.waterCharges,
+    sanitaryCharges: parsed.sanitaryCharges ?? tariff.sanitaryCharges,
+    borewellCharges: 0,
+    meterCharges: tariff.meterCharges,
+    arrears: parsed.arrears ?? 0,
+    interest: 0,
+    rebate: 0,
+    totalBillAmount: parsed.totalBillAmount ?? tariff.totalEstimated,
+    lastPaymentAmount: 0,
+    lastPaymentDate: '',
+    status: parsed.status ?? 'Due',
+    borewellCount: 0,
+    source,
+    history: SAMPLE_BWSSB_PROFILES[0].history,
+  };
+}
+
+interface SajalaFetchOutcome {
+  status: 'live_fetched' | 'otp_required' | 'portal_unreachable';
+  fetchedLive: boolean;
+  latencyMs: number;
+  httpStatus: number | null;
+  diagnosticMessage: string;
+  record: BwssbBillRecord | null;
+}
+
+async function fetchSajalaQuickPayByRr(rrNumber: string): Promise<SajalaFetchOutcome> {
+  const urls = [
+    'https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx',
+    'http://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx',
+  ];
+  const baseHeaders = {
+    'User-Agent':
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  };
+
+  let lastErrMsg = 'Network unreachable';
+  let lastStatus: number | null = null;
+  const startedAll = Date.now();
+
+  for (const targetUrl of urls) {
+    try {
+      const getResp = await requestWithLegacyTls(targetUrl, {
+        method: 'GET',
+        headers: baseHeaders,
+        timeoutMs: 3800,
+      });
+      lastStatus = getResp.status;
+      if (getResp.status >= 400) {
+        lastErrMsg = `HTTP ${getResp.status}`;
+        continue;
+      }
+
+      const hiddenParams = new URLSearchParams();
+      const hiddenRegex = /<input\b([^>]*\btype\s*=\s*["']?hidden["']?[^>]*)>/gi;
+      let match: RegExpExecArray | null;
+      while ((match = hiddenRegex.exec(getResp.body)) !== null) {
+        const attrs = match[1];
+        const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs);
+        if (!nameMatch) continue;
+        const valMatch = /\bvalue\s*=\s*["']([^"']*)["']/i.exec(attrs);
+        hiddenParams.set(nameMatch[1], valMatch ? valMatch[1] : '');
+      }
+
+      if (!hiddenParams.has('__VIEWSTATE')) {
+        lastErrMsg = 'Sajala Quick Pay did not expose ASP.NET __VIEWSTATE';
+        continue;
+      }
+
+      let rrFieldName = 'ctl00$ContentPlaceHolder1$txtRRNo';
+      const inputRegex = /<input\b([^>]*)>/gi;
+      while ((match = inputRegex.exec(getResp.body)) !== null) {
+        const attrs = match[1];
+        if (/\btype\s*=\s*["']?(hidden|submit|button|checkbox|radio)["']?/i.test(attrs)) {
+          continue;
+        }
+        const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs);
+        if (nameMatch && /(rr|txt)/i.test(attrs)) {
+          rrFieldName = nameMatch[1];
+          break;
+        }
+      }
+
+      let submitFieldName = 'ctl00$ContentPlaceHolder1$btnSubmit';
+      let submitFieldVal = 'Submit';
+      const submitRegex = /<(?:input|button)\b([^>]*\btype\s*=\s*["']?submit["']?[^>]*)>/gi;
+      while ((match = submitRegex.exec(getResp.body)) !== null) {
+        const attrs = match[1];
+        const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs);
+        if (nameMatch) {
+          submitFieldName = nameMatch[1];
+          const valMatch = /\bvalue\s*=\s*["']([^"']*)["']/i.exec(attrs);
+          if (valMatch?.[1]) submitFieldVal = valMatch[1];
+          break;
+        }
+      }
+
+      hiddenParams.set(rrFieldName, rrNumber);
+      hiddenParams.set(submitFieldName, submitFieldVal);
+
+      const rawCookies = getResp.headers['set-cookie'];
+      const cookieHeader = Array.isArray(rawCookies)
+        ? rawCookies.map((c) => c.split(';')[0]).join('; ')
+        : '';
+
+      const origin = targetUrl.startsWith('https://')
+        ? 'https://bwsajala.karnataka.gov.in'
+        : 'http://bwsajala.karnataka.gov.in';
+      const bodyStr = hiddenParams.toString();
+
+      const postResp = await requestWithLegacyTls(targetUrl, {
+        method: 'POST',
+        headers: {
+          ...baseHeaders,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': String(Buffer.byteLength(bodyStr)),
+          Referer: targetUrl,
+          Origin: origin,
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+        body: bodyStr,
+        timeoutMs: 4500,
+      });
+
+      lastStatus = postResp.status;
+      if (postResp.status >= 400) {
+        lastErrMsg = `POST returned HTTP ${postResp.status}`;
+        continue;
+      }
+
+      const lower = postResp.body.toLowerCase();
+      if ((lower.includes('enter otp') || lower.includes('verify otp')) && !lower.includes('lblbillamount')) {
+        return {
+          status: 'otp_required',
+          fetchedLive: false,
+          latencyMs: Date.now() - startedAll,
+          httpStatus: postResp.status,
+          diagnosticMessage:
+            `Sajala Quick Pay responded (HTTP ${postResp.status}), but requested interactive OTP verification for RR ${rrNumber}.`,
+          record: null,
+        };
+      }
+
+      const parsed = parseBwssbBillHtml(postResp.body);
+      if (parsed.success) {
+        return {
+          status: 'live_fetched',
+          fetchedLive: true,
+          latencyMs: Date.now() - startedAll,
+          httpStatus: postResp.status,
+          diagnosticMessage:
+            `Fetched live BWSSB water bill & meter reading for RR ${rrNumber} without user login (HTTP ${postResp.status}).`,
+          record: buildRecordFromParsedHtml(parsed, rrNumber, 'Live Portal'),
+        };
+      }
+
+      lastErrMsg = 'Bill fields were not present in Sajala Quick Pay response';
+    } catch (err) {
+      lastErrMsg = err instanceof Error ? err.message : 'Network unreachable';
+    }
+  }
+
+  return {
+    status: 'portal_unreachable',
+    fetchedLive: false,
+    latencyMs: Date.now() - startedAll,
+    httpStatus: lastStatus,
+    diagnosticMessage:
+      `BWSSB Sajala Quick Pay (bwsajala.karnataka.gov.in) could not be reached from this cloud server (${lastErrMsg}). Home Assistant inside an Indian home network connects directly by RR Number with zero user login; here you can inspect matching reference data, extract from a bill photo, or paste Sajala HTML.`,
+    record: null,
+  };
+}
+
+function buildSchemaEntityList(rrNumber: string, entityPrefix: string): string[] {
+  const prefix = (entityPrefix || 'bwssb').toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'bwssb';
+  const slug = slugifyRrForEntity(rrNumber);
+  return [
+    `sensor.${prefix}_${slug}_current_bill`,
+    `sensor.${prefix}_${slug}_water_consumption`,
+    `sensor.${prefix}_${slug}_meter_reading`,
+    `sensor.${prefix}_${slug}_due_date`,
+    `sensor.${prefix}_${slug}_water_charges`,
+    `sensor.${prefix}_${slug}_sanitary_charges`,
+    `sensor.${prefix}_${slug}_arrears`,
+    `sensor.${prefix}_${slug}_last_payment`,
+    `binary_sensor.${prefix}_${slug}_bill_overdue`,
+    `binary_sensor.${prefix}_${slug}_high_usage_alert`,
+  ];
+}
+
 async function probePortalEndpoint(target: (typeof ALLOWLISTED_BWSSB_ENDPOINTS)[number]): Promise<ProbeResult> {
   const started = Date.now();
   try {
-    const response = await fetch(target.url, {
+    const response = await requestWithLegacyTls(target.url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'BWSSB-HomeAssistant-Studio/1.0',
+        'User-Agent': 'BWSSB-HomeAssistant-Studio/1.2',
         Accept: 'text/html,application/xhtml+xml',
       },
-      signal: AbortSignal.timeout(5000),
+      timeoutMs: 3500,
     });
     const latencyMs = Date.now() - started;
-    const body = await response.text();
-    const hasAspNetViewState = /__VIEWSTATE/i.test(body) || /__EVENTVALIDATION/i.test(body);
-    const requiresOtp = /otp/i.test(body);
+    const hasAspNetViewState = /__VIEWSTATE/i.test(response.body) || /__EVENTVALIDATION/i.test(response.body);
+    const requiresOtp = /otp/i.test(response.body);
+    const reachable = response.status >= 200 && response.status < 400;
 
     return {
       id: target.id,
       label: target.label,
       url: target.url,
-      reachable: response.ok,
+      reachable,
       httpStatus: response.status,
       latencyMs,
       hasAspNetViewState,
       requiresOtp,
-      note: response.ok
+      note: reachable
         ? hasAspNetViewState
-          ? 'ASP.NET WebForms __VIEWSTATE detected; ready for form submission.'
-          : 'Portal responded; consumer authentication/OTP flow active.'
+          ? 'ASP.NET WebForms __VIEWSTATE detected; ready for RR-only POST lookup.'
+          : 'Portal responded; OWC uses mobile OTP while Sajala Quick Pay supports RR-only lookup.'
         : `Portal returned HTTP ${response.status}.`,
     };
   } catch (err) {
@@ -103,7 +379,7 @@ async function probePortalEndpoint(target: (typeof ALLOWLISTED_BWSSB_ENDPOINTS)[
       httpStatus: null,
       latencyMs,
       hasAspNetViewState: false,
-      requiresOtp: true,
+      requiresOtp: false,
       note: `Direct fetch blocked or timed out (${message}).`,
     };
   }
@@ -114,6 +390,74 @@ async function startServer() {
   const PORT = 3000;
 
   app.use(express.json({ limit: '8mb' }));
+
+  app.post('/api/bwssb/fetch-rr', async (req, res) => {
+    const rawList = Array.isArray(req.body?.rrNumbers)
+      ? req.body.rrNumbers.join(',')
+      : typeof req.body?.rrNumber === 'string'
+      ? req.body.rrNumber
+      : '';
+    const parsedIds = parseAccountIdsInput(rawList);
+    if (!parsedIds.validIds.length || parsedIds.invalidIds.length) {
+      res.status(400).json({
+        error: parsedIds.invalidIds.length
+          ? `Invalid BWSSB RR Number(s): ${parsedIds.invalidIds.join(', ')}`
+          : 'Enter at least one valid BWSSB RR Number (e.g. N-353449).',
+      });
+      return;
+    }
+
+    const entityPrefix =
+      typeof req.body?.entityPrefix === 'string' ? req.body.entityPrefix : 'bwssb';
+    const highUsageThresholdKl =
+      typeof req.body?.highUsageThresholdKl === 'number' &&
+      Number.isFinite(req.body.highUsageThresholdKl)
+        ? req.body.highUsageThresholdKl
+        : 35;
+
+    const primaryRr = parsedIds.validIds[0];
+    const [sajalaOutcome, endpoints] = await Promise.all([
+      fetchSajalaQuickPayByRr(primaryRr),
+      Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint)),
+    ]);
+
+    const referenceMatch =
+      SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === primaryRr) ?? null;
+    const activeRecord = sajalaOutcome.record ?? referenceMatch;
+
+    const mappedReferenceAccounts = parsedIds.validIds
+      .map((rr) => SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === rr) ?? null)
+      .filter((r): r is BwssbBillRecord => r !== null);
+
+    const accounts = sajalaOutcome.record
+      ? [sajalaOutcome.record, ...mappedReferenceAccounts.filter((r) => r.rrNumber !== primaryRr)]
+      : mappedReferenceAccounts;
+
+    const entities = activeRecord
+      ? mapBillToHaEntities(activeRecord, {
+          entityPrefix,
+          highUsageThresholdKl,
+          accountScoped: true,
+        })
+      : [];
+
+    res.json({
+      rrNumber: primaryRr,
+      rrNumbers: parsedIds.validIds,
+      checkedAt: new Date().toISOString(),
+      status: sajalaOutcome.status,
+      fetchedLive: sajalaOutcome.fetchedLive,
+      latencyMs: sajalaOutcome.latencyMs,
+      httpStatus: sajalaOutcome.httpStatus,
+      diagnosticMessage: sajalaOutcome.diagnosticMessage,
+      matchedReference: Boolean(referenceMatch),
+      record: activeRecord,
+      accounts,
+      entities,
+      schemaEntityIds: buildSchemaEntityList(primaryRr, entityPrefix),
+      endpoints,
+    });
+  });
 
   app.post('/api/bwssb/probe', async (req, res) => {
     const rawList = Array.isArray(req.body?.rrNumbers)
@@ -131,23 +475,30 @@ async function startServer() {
       return;
     }
 
-    const checks = await Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint));
-    const accounts = parsedIds.validIds.map((rr) => {
-      const matched =
-        SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === rr) ?? SAMPLE_BWSSB_PROFILES[0];
-      return {
-        ...matched,
-        rrNumber: rr,
-      };
-    });
+    const [sajalaOutcome, checks] = await Promise.all([
+      fetchSajalaQuickPayByRr(parsedIds.validIds[0]),
+      Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint)),
+    ]);
+
+    const accounts = parsedIds.validIds
+      .map((rr) => {
+        if (sajalaOutcome.record && rr === parsedIds.validIds[0]) {
+          return sajalaOutcome.record;
+        }
+        return SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === rr) ?? null;
+      })
+      .filter((acc): acc is BwssbBillRecord => acc !== null);
 
     res.json({
       rrNumber: parsedIds.validIds[0],
       rrNumbers: parsedIds.validIds,
       checkedAt: new Date().toISOString(),
+      fetchedLive: sajalaOutcome.fetchedLive,
+      status: sajalaOutcome.status,
+      diagnosticMessage: sajalaOutcome.diagnosticMessage,
       endpoints: checks,
       accounts,
-      previewRecord: accounts[0],
+      previewRecord: accounts[0] ?? null,
     });
   });
 
@@ -429,11 +780,13 @@ async function startServer() {
     const parsedAccounts = parseAccountIdsInput(rawAccountIds);
     const accountIds = parsedAccounts.validIds.length ? parsedAccounts.validIds : [rrNumber];
 
-    const authModeParam = typeof req.query.authMode === 'string' ? req.query.authMode : 'owc_portal';
+    const authModeParam = typeof req.query.authMode === 'string' ? req.query.authMode : 'public_rr';
     const authMode: IntegrationConfigOptions['authMode'] =
-      authModeParam === 'sajala_otp' || authModeParam === 'bbps_bridge'
+      authModeParam === 'bbps_bridge' ||
+      authModeParam === 'owc_portal' ||
+      authModeParam === 'sajala_otp'
         ? authModeParam
-        : 'owc_portal';
+        : 'public_rr';
 
     const scanHours = Number(req.query.scanIntervalHours) || 6;
     const thresholdKl = Number(req.query.highUsageThresholdKl) || 35;

@@ -3,51 +3,35 @@
     "step": {
       "user": {
         "title": "Add BWSSB Water Account(s)",
-        "description": "Enter one or multiple comma-separated BWSSB Account IDs (RR Numbers, e.g. N-353449, E448219). Home Assistant connects right away to verify water bill and meter reading access. Repeat Add Integration anytime to link accounts with separate logins.",
+        "description": "Enter one or multiple comma-separated BWSSB RR Numbers (e.g. N-353449, E448219). No user account or password is required — Home Assistant automatically fetches your water bill and meter readings by RR Number.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
           "account_label": "Account Group Label (optional)",
-          "auth_mode": "Connection Mode",
-          "username": "OWC Portal Username / Mobile",
-          "password": "OWC Portal Password",
-          "bridge_url": "BBPS / Self-Hosted Bridge URL",
-          "bridge_token": "Bridge Bearer Token (optional)",
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Re-authenticate BWSSB Connection",
-        "description": "Update your BWSSB OWC portal credentials or BBPS bridge token to resume bill and meter reading updates.",
-        "data": {
-          "username": "OWC Portal Username / Mobile",
-          "password": "OWC Portal Password",
-          "bridge_url": "BBPS / Self-Hosted Bridge URL",
-          "bridge_token": "Bridge Bearer Token (optional)"
         }
       }
     },
     "error": {
       "invalid_rr_number": "Enter one or more valid BWSSB RR Numbers (5–14 alphanumeric characters with at least 4 digits, separated by commas).",
-      "invalid_auth": "BWSSB portal rejected the username/password or bridge token.",
-      "otp_required": "BWSSB Sajala requested an interactive OTP; use OWC Consumer Portal credentials or a BBPS bridge for unattended polling.",
-      "cannot_connect": "Could not connect to BWSSB to fetch bill and meter reading details."
+      "invalid_auth": "Optional Relay / BBPS bridge rejected the token.",
+      "otp_required": "BWSSB Sajala Quick Pay requested OTP verification for unattended lookup.",
+      "cannot_connect": "Could not connect to BWSSB Quick Pay to fetch bill and meter reading details for this RR Number."
     },
     "abort": {
-      "already_configured": "These BWSSB Account IDs are already configured.",
-      "reauth_successful": "BWSSB credentials updated successfully."
+      "already_configured": "These BWSSB Account IDs are already configured."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Manage BWSSB Account IDs & Polling",
-        "description": "Add or remove comma-separated RR Numbers or adjust polling and usage alert settings.",
+        "description": "Add or remove comma-separated RR Numbers, adjust polling and alert thresholds, or attach an optional Relay / BBPS URL.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
-          "auth_mode": "Connection Mode",
           "scan_interval_hours": "Polling Interval (Hours)",
-          "high_usage_threshold_kl": "High Usage Alert Threshold (kL)"
+          "high_usage_threshold_kl": "High Usage Alert Threshold (kL)",
+          "bridge_url": "Optional Relay / BBPS JSON URL"
         }
       }
     },

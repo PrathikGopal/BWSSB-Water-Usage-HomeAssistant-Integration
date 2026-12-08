@@ -17,16 +17,18 @@ CONF_BRIDGE_TOKEN = "bridge_token"
 CONF_SCAN_INTERVAL = "scan_interval_hours"
 CONF_HIGH_USAGE_THRESHOLD = "high_usage_threshold_kl"
 
+AUTH_MODE_PUBLIC = "public_rr"
 AUTH_MODE_OWC = "owc_portal"
 AUTH_MODE_SAJALA = "sajala_otp"
 AUTH_MODE_BBPS = "bbps_bridge"
 
-DEFAULT_AUTH_MODE = "owc_portal"
+DEFAULT_AUTH_MODE = "public_rr"
 DEFAULT_SCAN_INTERVAL_HOURS = 6
 DEFAULT_HIGH_USAGE_THRESHOLD_KL = 35.0
 
+SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+SAJALA_QUICKPAY_HTTP_URL = "http://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 OWC_BASE_URL = "https://owc.bwssb.gov.in"
 OWC_LOGIN_URL = f"{OWC_BASE_URL}/"
-SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(hours=DEFAULT_SCAN_INTERVAL_HOURS)

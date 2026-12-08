@@ -26,7 +26,7 @@ export default function App() {
   const [config, setConfig] = useState<IntegrationConfigOptions>({
     rrNumber: SAMPLE_BWSSB_PROFILES[0].rrNumber,
     accountIds: [SAMPLE_BWSSB_PROFILES[0].rrNumber, SAMPLE_BWSSB_PROFILES[1].rrNumber],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 6,
     highUsageThresholdKl: 35,
     entityPrefix: 'bwssb',
@@ -48,7 +48,7 @@ export default function App() {
     }));
   };
 
-  const handleApplyParsedRecord = (record: BwssbBillRecord) => {
+  const handleApplyParsedRecord = (record: BwssbBillRecord, stayOnCurrentTab = false) => {
     setProfiles((prev) => {
       const exists = prev.some((p) => p.rrNumber === record.rrNumber);
       if (exists) {
@@ -64,7 +64,9 @@ export default function App() {
         ? prev.accountIds
         : [record.rrNumber, ...(prev.accountIds || [])],
     }));
-    setActiveSection('overview');
+    if (!stayOnCurrentTab) {
+      setActiveSection('overview');
+    }
   };
 
   const handleDownloadZip = () => {
@@ -211,6 +213,8 @@ export default function App() {
             profiles={profiles}
             activeRecord={activeRecord}
             onSelectProfile={handleSelectProfile}
+            onApplyFetchedRecord={(record) => handleApplyParsedRecord(record, true)}
+            onOpenTestbed={() => navigateTo('testbed')}
             entityPrefix={config.entityPrefix}
             highUsageThresholdKl={config.highUsageThresholdKl}
           />
@@ -242,7 +246,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <span>
-            BWSSB Home Assistant Integration Builder · Supports OWC Portal, Sajala Quick Pay & BBPS Bridges
+            BWSSB Home Assistant Integration Builder · RR-Number Quick Pay (No User Account) &amp; Optional BBPS Bridges
           </span>
           <a
             href="https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"

@@ -1,16 +1,32 @@
 import { Fragment, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Globe, Search } from 'lucide-react';
 import {
   calculateBwssbTariff,
   mapBillToHaEntities,
+  validateRrNumber,
   type BwssbBillRecord,
 } from '../lib/bwssb';
 import { UsageChart } from './UsageChart';
+
+interface RrFetchResponse {
+  rrNumber: string;
+  checkedAt: string;
+  status: 'live_fetched' | 'otp_required' | 'portal_unreachable';
+  fetchedLive: boolean;
+  latencyMs: number;
+  httpStatus: number | null;
+  diagnosticMessage: string;
+  matchedReference: boolean;
+  record: BwssbBillRecord | null;
+  schemaEntityIds: string[];
+}
 
 interface OverviewPanelProps {
   profiles: BwssbBillRecord[];
   activeRecord: BwssbBillRecord;
   onSelectProfile: (rrNumber: string) => void;
+  onApplyFetchedRecord: (record: BwssbBillRecord) => void;
+  onOpenTestbed: () => void;
   entityPrefix: string;
   highUsageThresholdKl: number;
 }
@@ -19,12 +35,55 @@ export function OverviewPanel({
   profiles,
   activeRecord,
   onSelectProfile,
+  onApplyFetchedRecord,
+  onOpenTestbed,
   entityPrefix,
   highUsageThresholdKl,
 }: OverviewPanelProps) {
   const [domainFilter, setDomainFilter] = useState<'all' | 'sensor' | 'binary_sensor'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedEntityId, setExpandedEntityId] = useState<string | null>(null);
+
+  const [rrLookupInput, setRrLookupInput] = useState(activeRecord.rrNumber);
+  const [rrLookupLoading, setRrLookupLoading] = useState(false);
+  const [rrLookupError, setRrLookupError] = useState<string | null>(null);
+  const [rrLookupResult, setRrLookupResult] = useState<RrFetchResponse | null>(null);
+
+  const handleCheckByRr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateRrNumber(rrLookupInput);
+    if (!check.valid) {
+      setRrLookupError(check.error || 'Enter a valid BWSSB RR Number (e.g. N-353449).');
+      return;
+    }
+
+    setRrLookupError(null);
+    setRrLookupLoading(true);
+    try {
+      const resp = await fetch('/api/bwssb/fetch-rr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rrNumber: check.normalized,
+          entityPrefix,
+          highUsageThresholdKl,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setRrLookupError(data.error || 'Could not check BWSSB bill for this RR Number.');
+        return;
+      }
+      setRrLookupResult(data);
+      if (data.record) {
+        onApplyFetchedRecord(data.record);
+      }
+    } catch {
+      setRrLookupError('Unable to reach backend RR lookup endpoint.');
+    } finally {
+      setRrLookupLoading(false);
+    }
+  };
 
   const entities = useMemo(
     () =>
@@ -68,45 +127,131 @@ export function OverviewPanel({
 
   return (
     <div className="space-y-6">
-      {/* Account selector bar */}
-      <section className="flex flex-col gap-4 border border-slate-200 bg-white p-5 rounded-lg lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            Active BWSSB Consumer Account
-            <span aria-hidden="true"> · </span>
-            <span>{activeRecord.source}</span>
-          </p>
-          <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="text-lg font-semibold text-slate-900">
-              {activeRecord.consumerName}
-            </h2>
-            <span className="font-mono text-sm font-medium text-sky-700 tabular-nums">
-              RR {activeRecord.rrNumber}
-            </span>
-            <span className="text-xs text-slate-500">
-              {activeRecord.ward}
+      {/* Account selector + Direct RR Checker (no user account required) */}
+      <section className="border border-slate-200 bg-white p-5 rounded-lg space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <p className="text-xs font-medium text-slate-500">
+              Active BWSSB Consumer Account
               <span aria-hidden="true"> · </span>
-              {activeRecord.category} ({activeRecord.tariffCode})
-            </span>
+              <span>{activeRecord.source}</span>
+            </p>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 className="text-lg font-semibold text-slate-900">
+                {activeRecord.consumerName}
+              </h2>
+              <span className="font-mono text-sm font-medium text-sky-700 tabular-nums">
+                RR {activeRecord.rrNumber}
+              </span>
+              <span className="text-xs text-slate-500">
+                {activeRecord.ward}
+                <span aria-hidden="true"> · </span>
+                {activeRecord.category} ({activeRecord.tariffCode})
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 min-w-0 w-full lg:w-auto">
+            <label htmlFor="account-profile-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
+              Switch Account
+            </label>
+            <select
+              id="account-profile-select"
+              value={activeRecord.rrNumber}
+              onChange={(e) => {
+                onSelectProfile(e.target.value);
+                setRrLookupInput(e.target.value);
+              }}
+              className="h-10 w-full sm:w-auto max-w-full min-w-0 truncate rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+            >
+              {profiles.map((p) => (
+                <option key={p.rrNumber} value={p.rrNumber}>
+                  {p.rrNumber} — {p.consumerName} ({p.category})
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 min-w-0 w-full lg:w-auto">
-          <label htmlFor="account-profile-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
-            Switch Account
-          </label>
-          <select
-            id="account-profile-select"
-            value={activeRecord.rrNumber}
-            onChange={(e) => onSelectProfile(e.target.value)}
-            className="h-10 w-full sm:w-auto max-w-full min-w-0 truncate rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-          >
-            {profiles.map((p) => (
-              <option key={p.rrNumber} value={p.rrNumber}>
-                {p.rrNumber} — {p.consumerName} ({p.category})
-              </option>
-            ))}
-          </select>
+        <div className="border-t border-slate-200 pt-4">
+          <form onSubmit={handleCheckByRr} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1 max-w-md">
+              <label htmlFor="overview-rr-check" className="block text-xs font-medium text-slate-700 mb-1">
+                Check Bill &amp; Meter Reading by RR Number (No User Account)
+              </label>
+              <input
+                id="overview-rr-check"
+                type="text"
+                value={rrLookupInput}
+                onChange={(e) => {
+                  setRrLookupInput(e.target.value.toUpperCase());
+                  if (rrLookupError) setRrLookupError(null);
+                }}
+                placeholder="Enter RR e.g. N-353449 or E448219"
+                className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={rrLookupLoading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{rrLookupLoading ? 'Checking BWSSB...' : 'Fetch Bill by RR'}</span>
+            </button>
+          </form>
+
+          {rrLookupError && (
+            <p role="alert" className="mt-2.5 text-xs font-medium text-red-700">
+              {rrLookupError}
+            </p>
+          )}
+
+          {rrLookupResult && (
+            <div
+              className={`mt-3 rounded-md border p-3 text-xs ${
+                rrLookupResult.fetchedLive
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-950'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {rrLookupResult.fetchedLive
+                    ? `Live Sajala Quick Pay fetched for RR ${rrLookupResult.rrNumber}`
+                    : `Live Portal Status (${rrLookupResult.latencyMs} ms): ${
+                        rrLookupResult.status === 'otp_required' ? 'OTP Required' : 'Portal Unreachable from Cloud'
+                      }`}
+                </span>
+                {!rrLookupResult.fetchedLive && (
+                  <button
+                    type="button"
+                    onClick={onOpenTestbed}
+                    className="font-medium text-sky-800 underline hover:text-sky-950"
+                  >
+                    Open Bill Photo / HTML Testbed
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 leading-relaxed">{rrLookupResult.diagnosticMessage}</p>
+              {!rrLookupResult.fetchedLive && rrLookupResult.matchedReference && rrLookupResult.record && (
+                <p className="mt-1 font-medium">
+                  Showing verified reference profile for RR {rrLookupResult.rrNumber} below ({rrLookupResult.record.consumerName}).
+                </p>
+              )}
+              {!rrLookupResult.fetchedLive && !rrLookupResult.matchedReference && (
+                <div className="mt-2 border-t border-amber-200/80 pt-2">
+                  <div className="font-medium mb-1">
+                    No fake figures generated for custom RR {rrLookupResult.rrNumber}. When connected on Home Assistant, these {rrLookupResult.schemaEntityIds.length} entities are created:
+                  </div>
+                  <div className="font-mono text-[11px] text-amber-900 break-all">
+                    {rrLookupResult.schemaEntityIds.join(', ')}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

@@ -37,6 +37,12 @@ export function PortalTestbedPanel({
   const [isProbing, setIsProbing] = useState(false);
   const [probeEndpoints, setProbeEndpoints] = useState<ProbeEndpointResult[] | null>(null);
   const [probedAccounts, setProbedAccounts] = useState<BwssbBillRecord[] | null>(null);
+  const [probeDiagnostic, setProbeDiagnostic] = useState<{
+    fetchedLive: boolean;
+    status: string;
+    message: string;
+    schemaEntityIds?: string[];
+  } | null>(null);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
 
   const [billImgFailed, setBillImgFailed] = useState(false);
@@ -128,21 +134,31 @@ export function PortalTestbedPanel({
     setProbeError(null);
     setIsProbing(true);
     try {
-      const resp = await fetch('/api/bwssb/probe', {
+      const resp = await fetch('/api/bwssb/fetch-rr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rrNumbers: parsedIds.validIds }),
+        body: JSON.stringify({
+          rrNumbers: parsedIds.validIds,
+          entityPrefix,
+          highUsageThresholdKl,
+        }),
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setProbeError(data.error || 'Probe failed');
+        setProbeError(data.error || 'RR bill lookup failed');
       } else {
         setProbeEndpoints(data.endpoints);
         setProbedAccounts(Array.isArray(data.accounts) ? data.accounts : null);
+        setProbeDiagnostic({
+          fetchedLive: Boolean(data.fetchedLive),
+          status: data.status || 'portal_unreachable',
+          message: data.diagnosticMessage || '',
+          schemaEntityIds: Array.isArray(data.schemaEntityIds) ? data.schemaEntityIds : undefined,
+        });
         setCheckedAt(data.checkedAt);
       }
     } catch {
-      setProbeError('Could not reach backend probe endpoint.');
+      setProbeError('Could not reach backend RR fetch endpoint.');
     } finally {
       setIsProbing(false);
     }
@@ -305,14 +321,14 @@ export function PortalTestbedPanel({
         </div>
       </section>
 
-      {/* Live portal probe */}
+      {/* Live RR-only bill fetch & portal probe */}
       <section className="border border-slate-200 bg-white p-5 rounded-lg">
         <div className="mb-4">
           <h2 className="text-base font-semibold text-slate-900">
-            Live BWSSB Portal Connectivity Probe
+            Check BWSSB Bill by RR Number (No User Account)
           </h2>
           <p className="text-xs text-slate-500">
-            Tests reachability, ASP.NET <span className="font-mono">__VIEWSTATE</span> presence, and OTP gates on official BWSSB endpoints.
+            Submits your RR Number directly to BWSSB Sajala Quick Pay with dynamic ASP.NET <span className="font-mono">__VIEWSTATE</span> handling and checks endpoint reachability without any portal login.
           </p>
         </div>
 
@@ -325,7 +341,7 @@ export function PortalTestbedPanel({
               id="probe-rr-input"
               type="text"
               value={rrInput}
-              onChange={(e) => setRrInput(e.target.value)}
+              onChange={(e) => setRrInput(e.target.value.toUpperCase())}
               placeholder="e.g. N-353449, E448219"
               className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
             />
@@ -334,10 +350,10 @@ export function PortalTestbedPanel({
           <button
             type="submit"
             disabled={isProbing}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
           >
-            <Globe className="h-3.5 w-3.5 text-slate-600" />
-            <span>{isProbing ? 'Probing Portals...' : 'Probe BWSSB Portals'}</span>
+            <Globe className="h-3.5 w-3.5" />
+            <span>{isProbing ? 'Fetching by RR...' : 'Fetch Bill & Probe Portals'}</span>
           </button>
         </form>
 
@@ -349,6 +365,25 @@ export function PortalTestbedPanel({
 
         {probeEndpoints && (
           <div className="mt-5 overflow-x-auto border-t border-slate-200 pt-4 space-y-5">
+            {probeDiagnostic && (
+              <div
+                className={`rounded-md border p-3 text-xs ${
+                  probeDiagnostic.fetchedLive
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50 text-amber-950'
+                }`}
+              >
+                <div className="font-semibold">
+                  {probeDiagnostic.fetchedLive
+                    ? 'Live Sajala Quick Pay response parsed successfully'
+                    : probeDiagnostic.status === 'otp_required'
+                    ? 'Live Sajala Quick Pay requested OTP verification'
+                    : 'Direct portal lookup blocked / timed out from cloud host'}
+                </div>
+                <p className="mt-1 leading-relaxed">{probeDiagnostic.message}</p>
+              </div>
+            )}
+
             <div>
               <div className="mb-2 text-[11px] text-slate-500 font-mono">
                 Checked at {checkedAt}
@@ -392,10 +427,10 @@ export function PortalTestbedPanel({
               </table>
             </div>
 
-            {probedAccounts && probedAccounts.length > 0 && (
+            {probedAccounts && probedAccounts.length > 0 ? (
               <div className="border-t border-slate-200 pt-4">
                 <h3 className="text-xs font-semibold text-slate-900 mb-2">
-                  Water Bill &amp; Meter Reading Schema Mapped ({probedAccounts.length}{' '}
+                  Water Bill &amp; Meter Reading Data ({probedAccounts.length}{' '}
                   {probedAccounts.length === 1 ? 'Account' : 'Accounts'})
                 </h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -412,7 +447,7 @@ export function PortalTestbedPanel({
                           Meter: {acc.previousReadingM3} → {acc.currentReadingM3} m³ ({acc.consumptionKl} kL)
                         </div>
                         <div className="text-slate-600 font-mono text-[11px] tabular-nums">
-                          Bill: ₹{acc.totalBillAmount.toFixed(2)} · Due {acc.dueDate} ({acc.status})
+                          Bill: ₹{acc.totalBillAmount.toFixed(2)} · Due {acc.dueDate} ({acc.source})
                         </div>
                       </div>
                       <button
@@ -426,6 +461,22 @@ export function PortalTestbedPanel({
                   ))}
                 </div>
               </div>
+            ) : (
+              probeDiagnostic?.schemaEntityIds && (
+                <div className="border-t border-slate-200 pt-4">
+                  <h3 className="text-xs font-semibold text-slate-900 mb-1.5">
+                    Home Assistant Entities Created for Entered RR Number
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mb-2">
+                    No cached reference bill exists for this custom RR Number, and live portal access timed out from the cloud host. In Home Assistant on your local network, these entities populate automatically:
+                  </p>
+                  <div className="rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                    {probeDiagnostic.schemaEntityIds.map((entityId) => (
+                      <div key={entityId}>{entityId}</div>
+                    ))}
+                  </div>
+                </div>
+              )
             )}
           </div>
         )}

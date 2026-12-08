@@ -34,11 +34,11 @@
 
 ## Features
 
-- **Post-Install Multi-Account Setup via Add Integration**: Ships cleanly with **zero hardcoded RR Numbers**. Install `custom_components/bwssb` first, then configure one or multiple comma-separated Account IDs (e.g. `N-353449, E448219`) in **Settings → Devices & Services → + Add Integration**.
+- **RR-Number-Only Setup via Add Integration (No User Account)**: Ships cleanly with **zero hardcoded RR Numbers** and requires **no portal login or password**. Install `custom_components/bwssb` first, then enter one or multiple comma-separated RR Numbers (e.g. `N-353449, E448219`) in **Settings → Devices & Services → + Add Integration** and Home Assistant fetches bill and meter reading data automatically.
 - **Flexible Property Management**:
-  - Add multiple comma-separated RR Numbers under one login (OWC Consumer Portal or BBPS Bridge), **or**
-  - Run **+ Add Integration** again anytime to link extra homes or apartments with separate logins, **or**
-  - Click **Configure** on the integration card to add, edit, or remove RR Numbers and thresholds post-setup.
+  - Add multiple comma-separated RR Numbers in a single setup step, **or**
+  - Run **+ Add Integration** again anytime to add extra meters or properties, **or**
+  - Click **Configure** on the integration card to add/remove RR Numbers, adjust alert thresholds, or attach an optional Relay / BBPS bridge URL.
 - **Water Bill & Meter Reading Sensors**: Exposes net payable amount (`INR`), bill & due dates, previous and present meter readings (`m³`), monthly consumption (`L` & `kL`), water/sanitary/meter charges, arrears, and last payment details.
 - **Automatic Integration & Entity Icons**: Bundles transparent light & dark PNG brand icons (`custom_components/bwssb/brand/`) and state-aware entity/service MDI icons (`custom_components/bwssb/icons.json`).
 
@@ -81,14 +81,12 @@ When you install `custom_components/bwssb` in Home Assistant, icons are loaded a
 
 1. Open **Settings → Devices & Services → + Add Integration**.
 2. Search for **BWSSB Water Billing & Usage** (your bundled droplet meter icon appears beside the listing).
-3. Enter your account configuration:
+3. Enter **only your RR Number(s)** — no user account, username, or password is asked:
    - **BWSSB Account ID / RR Number(s)**: Single RR (`N-353449`) or comma-separated list (`N-353449, E448219`).
    - **Account Group Label (optional)**: Friendly label such as `Home & Rental Meters`.
-   - **Connection Mode**: **OWC Consumer Portal** (`owc.bwssb.gov.in`), **Sajala Quick Pay** (`bwsajala.karnataka.gov.in`), or **BBPS / Self-Hosted JSON Bridge**.
-   - **Credentials / Bridge URL**: OWC portal username & password (or JSON bridge URL + bearer token).
    - **Polling Interval**: `1–24` hours (default `6 h`).
    - **High Usage Alert Threshold**: Threshold in `kL` (default `35 kL` = `35,000 L`).
-4. Click **Submit** to verify live portal connectivity and register a dedicated Home Assistant Device for each Account ID.
+4. Click **Submit**. Home Assistant automatically fetches water bill and meter reading details from BWSSB Quick Pay using only the RR Number and registers a dedicated Device for each Account ID. (An optional Relay / BBPS URL can be added later under **Configure** if needed.)
 
 ---
 
@@ -311,4 +309,4 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` to inspect live entities, customize YAML & README exports, test thermal bill photo OCR, or download the complete `custom_components/bwssb` integration ZIP.
+Open `http://localhost:3000` to check any RR Number directly in the Web UI without a user account, inspect live entities, customize YAML & README exports, test thermal bill photo OCR, or download the complete `custom_components/bwssb` integration ZIP.

@@ -85,11 +85,11 @@ export function IntegrationFilesPanel({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Post-Install Multi-Account Integration (custom_components/bwssb)
+                RR-Only Multi-Account Integration (No User Account Required)
               </h2>
               <p className="text-xs text-slate-500 mt-1 max-w-3xl leading-relaxed">
-                No personal RR Numbers are hardcoded in the ZIP bundle. Install <span className="font-mono">custom_components/bwssb</span> first, then add one or multiple BWSSB Account IDs inside Home Assistant via{' '}
-                <strong>Settings → Devices &amp; Services → Add Integration</strong> (or click <strong>Configure</strong> later to add/remove accounts).
+                No portal login, password, or hardcoded RR Numbers required. Install <span className="font-mono">custom_components/bwssb</span> first, then enter one or multiple comma-separated RR Numbers in{' '}
+                <strong>Settings → Devices &amp; Services → Add Integration</strong> to fetch bills automatically (or click <strong>Configure</strong> later to manage accounts).
               </p>
             </div>
           </div>
@@ -106,7 +106,7 @@ export function IntegrationFilesPanel({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
             <label htmlFor="cfg-auth-mode" className="block text-xs font-medium text-slate-700 mb-1">
-              Default Connection Mode
+              Default Fetch Mode
             </label>
             <select
               id="cfg-auth-mode"
@@ -119,9 +119,8 @@ export function IntegrationFilesPanel({
               }
               className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
             >
-              <option value="owc_portal">OWC Consumer Portal (owc.bwssb.gov.in)</option>
-              <option value="sajala_otp">Sajala Quick Pay (ASP.NET)</option>
-              <option value="bbps_bridge">BBPS / Self-Hosted Bridge</option>
+              <option value="public_rr">RR Number Only — No User Account (Sajala Quick Pay)</option>
+              <option value="bbps_bridge">Optional Relay / BBPS JSON Bridge</option>
             </select>
           </div>
 

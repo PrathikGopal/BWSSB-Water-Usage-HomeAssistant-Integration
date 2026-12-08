@@ -18,11 +18,11 @@ import {
   generateReadmeMarkdown,
 } from './haTemplates';
 
-test('generateIntegrationFiles builds multi-account bundle with README, examples, and icons', () => {
+test('generateIntegrationFiles builds RR-only multi-account bundle without user login fields', () => {
   const files = generateIntegrationFiles({
     rrNumber: 'N-353449',
     accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -35,6 +35,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   assert.ok(manifest);
   const parsedManifest = JSON.parse(manifest.content);
   assert.equal(parsedManifest.domain, 'bwssb');
+  assert.equal(parsedManifest.version, '1.2.0');
   assert.equal(parsedManifest.config_flow, true);
   assert.deepEqual(parsedManifest.codeowners, ['@PrathikGopal']);
   assert.ok(parsedManifest.documentation.includes('BWSSB-Water-Usage-HomeAssistant-Integration'));
@@ -47,8 +48,14 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
 
   const constPy = files.find((f) => f.path === 'custom_components/bwssb/const.py');
   assert.ok(constPy?.content.includes('CONF_RR_NUMBERS = "rr_numbers"'));
+  assert.ok(constPy?.content.includes('AUTH_MODE_PUBLIC = "public_rr"'));
+  assert.ok(constPy?.content.includes('SAJALA_QUICKPAY_HTTP_URL'));
   assert.ok(!constPy?.content.includes('DEFAULT_RR_NUMBER'));
   assert.ok(constPy?.content.includes('DEFAULT_SCAN_INTERVAL_HOURS = 12'));
+
+  const apiPy = files.find((f) => f.path === 'custom_components/bwssb/api.py');
+  assert.ok(apiPy?.content.includes('_build_legacy_ssl_context'));
+  assert.ok(apiPy?.content.includes('OP_LEGACY_SERVER_CONNECT'));
 
   const iconsFile = files.find((f) => f.path === 'custom_components/bwssb/icons.json');
   assert.ok(iconsFile);
@@ -65,6 +72,9 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const configFlowPy = files.find((f) => f.path === 'custom_components/bwssb/config_flow.py');
   assert.ok(configFlowPy?.content.includes('_parse_rr_numbers'));
   assert.ok(configFlowPy?.content.includes('vol.Required(CONF_RR_NUMBERS, default="")'));
+  assert.ok(configFlowPy?.content.includes('AUTH_MODE_PUBLIC'));
+  assert.ok(!configFlowPy?.content.includes('CONF_USERNAME'));
+  assert.ok(!configFlowPy?.content.includes('CONF_PASSWORD'));
   assert.ok(configFlowPy?.content.includes('async_fetch_accounts'));
   assert.ok(configFlowPy?.content.includes('BwssbOptionsFlowHandler'));
 
@@ -79,7 +89,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const lovelace = generateLovelaceYaml({
     rrNumber: 'N-353449',
     accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -92,7 +102,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const automation = generateAutomationYaml({
     rrNumber: 'N-353449',
     accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -106,7 +116,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const scripts = generateScriptsYaml({
     rrNumber: 'N-353449',
     accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -118,7 +128,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const readme = generateReadmeMarkdown({
     rrNumber: 'N-353449',
     accountIds: ['N-353449', 'E448219'],
-    authMode: 'owc_portal',
+    authMode: 'public_rr',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -129,6 +139,7 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   assert.ok(readme.includes('custom_components/bwssb/brand/dark_icon.png'));
   assert.ok(readme.includes('## Automation Examples'));
   assert.ok(readme.includes('examples/automations.yaml'));
+  assert.ok(readme.includes('No User Account'));
 });
 
 test('validateRrNumber accepts valid BWSSB formats including hyphenated N-353449', () => {
