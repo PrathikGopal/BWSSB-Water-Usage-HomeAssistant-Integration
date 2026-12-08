@@ -152,12 +152,14 @@ export function generateIconsJson(): string {
       "bill_overdue": {
         "default": "mdi:calendar-check-outline",
         "state": {
+          "off": "mdi:calendar-check-outline",
           "on": "mdi:receipt-text-remove"
         }
       },
       "high_usage_alert": {
         "default": "mdi:water-check-outline",
         "state": {
+          "off": "mdi:water-check-outline",
           "on": "mdi:pipe-leak"
         }
       }
@@ -442,10 +444,14 @@ bwssb_send_bill_digest_now:
 export function generateReadmeMarkdown(opts: IntegrationConfigOptions): string {
   const accounts = resolveAccountIds(opts);
   const primaryRr = accounts[0] || 'N-353449';
+  const secondaryRr = accounts[1] || 'E448219';
   const primarySlug = slugifyRrForEntity(primaryRr);
+  const secondarySlug = slugifyRrForEntity(secondaryRr);
   const basePrefix = (opts.entityPrefix || 'bwssb').toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'bwssb';
   const thresholdKl = Math.max(5, opts.highUsageThresholdKl || 35);
   const scanHours = Math.max(1, Math.min(24, opts.scanIntervalHours || 6));
+  const dueDays = Math.max(1, Math.min(14, opts.dueReminderDays || 3));
+  const notify = opts.notifyService.trim() || 'notify.mobile_app_phone';
 
   return `<p align="center">
   <img src="custom_components/bwssb/brand/icon.png" alt="BWSSB Water Billing & Usage Icon" width="128" />
@@ -454,68 +460,139 @@ export function generateReadmeMarkdown(opts: IntegrationConfigOptions): string {
 <h1 align="center">BWSSB Water Billing & Usage for Home Assistant</h1>
 
 <p align="center">
-  Custom Home Assistant integration for <strong>Bangalore Water Supply and Sewerage Board (BWSSB)</strong>.<br/>
-  Track water bills, cumulative meter readings (m³), monthly Litres/kL usage, and overdue/leak alerts across <strong>multiple Account IDs (RR Numbers)</strong>.
+  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=flat-square" alt="HACS Custom" /></a>
+  <img src="https://img.shields.io/badge/Home%20Assistant-2024.2%2B-41BDF5.svg?style=flat-square" alt="Home Assistant 2024.2+" />
+  <img src="https://img.shields.io/badge/Local%20Brand%20Icons-2026.3%2B-0284C7.svg?style=flat-square" alt="Local Brand Icons" />
+  <img src="https://img.shields.io/badge/Multi--Account-Config%20Flow-10B981.svg?style=flat-square" alt="Multi-Account Config Flow" />
 </p>
+
+<p align="center">
+  Custom Home Assistant integration for <strong>Bangalore Water Supply and Sewerage Board (BWSSB)</strong>.<br/>
+  Monitor water bills, cumulative meter readings (<code>m³</code>), monthly Litres/kL consumption, and overdue or leak alerts across <strong>multiple Account IDs (RR Numbers)</strong>.
+</p>
+
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Bundled Integration & Entity Icons](#bundled-integration--entity-icons)
+- [Installation](#installation)
+- [Post-Install Setup (Add Integration)](#post-install-setup-add-integration)
+- [Entities & State Examples](#entities--state-examples)
+- [Energy & Water Dashboard Setup](#energy--water-dashboard-setup)
+- [Automation Examples](#automation-examples)
+- [Dashboard & Scripts Examples](#dashboard--scripts-examples)
+- [Services](#services)
 
 ---
 
 ## Features
 
-- **Post-Install Multi-Account Setup via Add Integration**: Ships cleanly with **zero hardcoded Account IDs**. Install first, then configure one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) in **Settings → Devices & Services → Add Integration**.
-- **Flexible Account Management**:
-  - Enter multiple comma-separated RR Numbers under one login (OWC Portal / BBPS Bridge), **or**
-  - Click **Add Integration** again anytime to link additional properties with separate credentials, **or**
-  - Click **Configure** on the installed integration card to add, edit, or remove Account IDs post-setup.
-- **Water Bill & Meter Reading Sensors**: Exposes payable amount (\`INR\`), bill & due dates, previous and present meter readings (\`m³\`), monthly consumption (\`L\` & \`kL\`), water/sanitary/meter charges, arrears, and last payment details.
-- **Energy & Water Dashboard Ready**: \`sensor.${basePrefix}_${primarySlug}_meter_reading\` sets \`device_class: water\`, \`state_class: total_increasing\`, and unit \`m³\`.
-- **Built-In Integration & Entity Icons**: Includes \`custom_components/bwssb/brand/icon.png\` (\`icon@2x.png\`, \`logo.png\`, \`icon.svg\`) and \`custom_components/bwssb/icons.json\` with state-aware MDI icons (\`mdi:water-meter\`, \`mdi:pipe-leak\`, \`mdi:receipt-text-remove\`, \`mdi:water-sync\`).
+- **Post-Install Multi-Account Setup via Add Integration**: Ships cleanly with **zero hardcoded Account IDs**. Install the integration first, then add one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) directly in **Settings → Devices & Services → + Add Integration**.
+- **Flexible Property Management**:
+  - Enter multiple comma-separated RR Numbers under one login (OWC Consumer Portal / BBPS Bridge), **or**
+  - Click **+ Add Integration** again anytime to add extra meters with separate credentials, **or**
+  - Click **Configure** on any installed BWSSB entry to add, edit, or remove RR Numbers and alert thresholds later.
+- **Complete Water Bill & Meter Reading Sensors**: Exposes net payable bill (\`INR\`), bill & due dates, previous and current meter readings (\`m³\`), monthly consumption (\`L\` & \`kL\`), water/sanitary/meter charges, arrears, and last payment receipt data.
+- **Built-In Integration Brand & Entity Icons**: Ships local light/dark PNG brand icons for the Home Assistant **Add Integration** picker and integration cards plus \`icons.json\` state-aware entity icons.
+
+---
+
+## Bundled Integration & Entity Icons
+
+When you add **BWSSB Water Billing & Usage** into Home Assistant, icons appear automatically in both **Devices & Services** and on every entity card:
+
+| Asset / File | Purpose in Home Assistant |
+| :--- | :--- |
+| \`custom_components/bwssb/brand/icon.png\` & \`icon@2x.png\` | Square \`256×256\` / \`512×512\` transparent PNG shown in **Add Integration** & integration cards (Light theme, HA 2026.3+) |
+| \`custom_components/bwssb/brand/dark_icon.png\` & \`dark_icon@2x.png\` | Dark-theme integration icon variants served locally via \`/api/brands/integration/bwssb/dark_icon.png\` |
+| \`custom_components/bwssb/brand/logo.png\` & \`dark_logo.png\` | Integration details page brand artwork (\`@2x\` HiDPI variants also included) |
+| \`custom_components/bwssb/brand/icon.svg\` | Scalable vector source artwork |
+| \`custom_components/bwssb/icons.json\` | Entity & service MDI icon mappings (\`mdi:water-meter\`, \`mdi:receipt-text-outline\`, \`mdi:water-sync\`) plus active alert icons (\`mdi:pipe-leak\`, \`mdi:receipt-text-remove\`) |
+
+> **Tip after upgrading:** If you replace an older \`custom_components/bwssb\` copy, restart Home Assistant and hard-refresh your browser (\`Ctrl+Shift+R\` / \`Cmd+Shift+R\`) so the local brand icon cache updates immediately.
 
 ---
 
 ## Installation
 
 ### Option 1: HACS (Recommended)
+
 1. Open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
-2. Add your repository URL with category **Integration** and click **Download**.
-3. Restart Home Assistant.
+2. Paste your GitHub repository URL, choose category **Integration**, and click **Add**.
+3. Click **BWSSB Water Billing & Usage → Download**.
+4. **Restart Home Assistant** (\`Settings → System → Restart\`).
 
 ### Option 2: Manual Installation
-1. Copy \`custom_components/bwssb/\` into your Home Assistant \`/config/custom_components/bwssb/\` directory.
-2. Restart Home Assistant.
+
+1. Download the latest release or ZIP export from BWSSB Studio.
+2. Copy the \`custom_components/bwssb/\` directory into your Home Assistant \`/config/custom_components/bwssb/\` folder so \`manifest.json\`, \`icons.json\`, and \`brand/icon.png\` sit inside \`/config/custom_components/bwssb/\`.
+3. **Restart Home Assistant**.
 
 ---
 
-## Post-Install Configuration (Add Integration)
+## Post-Install Setup (Add Integration)
 
-1. Go to **Settings → Devices & Services → + Add Integration**.
-2. Search for **BWSSB Water Billing & Usage**.
-3. Enter your BWSSB details:
-   - **BWSSB Account ID / RR Number(s)**: Enter a single RR Number (\`N-353449\`) or comma-separated multiple IDs (\`${accounts.join(', ')}\`).
+1. Navigate to **Settings → Devices & Services → + Add Integration**.
+2. Search for **BWSSB Water Billing & Usage** (displays the bundled blue water meter droplet icon).
+3. Fill in your connection details:
+   - **BWSSB Account ID / RR Number(s)**: Enter one RR Number (\`${primaryRr}\`) or comma-separated multiple IDs (\`${accounts.join(', ')}\`).
+   - **Account Group Label (optional)**: e.g. \`Home & Rental Meters\`.
    - **Connection Mode**: Choose **OWC Consumer Portal** (\`owc.bwssb.gov.in\`), **Sajala Quick Pay** (\`bwsajala.karnataka.gov.in\`), or **BBPS / Self-Hosted JSON Bridge**.
-   - **Credentials / Bridge URL**: Provide your OWC portal username & password (or self-hosted BBPS bridge endpoint).
-   - **Polling Interval**: Defaults to \`${scanHours} h\` (1–24 hours).
-   - **High Usage Alert Threshold**: Defaults to \`${thresholdKl} kL\` (1 kL = 1,000 Litres).
-4. Submit to verify live portal connectivity and create dedicated Home Assistant Devices for each Account ID.
+   - **Credentials / Bridge URL**: Enter your OWC portal username & password (or BBPS JSON bridge endpoint).
+   - **Polling Interval**: Defaults to \`${scanHours} hours\` (configurable \`1–24 h\`).
+   - **High Usage Alert Threshold**: Defaults to \`${thresholdKl} kL\` (\`1 kL = 1,000 L\`).
+4. Click **Submit**. Home Assistant validates live connectivity and creates a separate Device for each Account ID.
 
 ---
 
-## Entities & Icons Reference
+## Entities & State Examples
 
-Every configured Account ID (e.g. \`${primaryRr}\`) creates its own Device (**\`BWSSB ${primaryRr}\`**) with 8 sensors and 2 binary alert sensors:
+Each configured Account ID (e.g. \`${primaryRr}\`) registers a Device (**\`BWSSB ${primaryRr}\`**) with 8 sensors and 2 binary alert sensors:
 
-| Entity ID Example | Name | Device / State Class | Unit | Default / Active Icon |
+| Entity ID Example | Friendly Name | Example State | Device / State Class | Icon (\`icons.json\`) |
 | :--- | :--- | :--- | :--- | :--- |
-| \`sensor.${basePrefix}_${primarySlug}_current_bill\` | Current Bill | \`monetary\` / \`total\` | \`INR\` | \`mdi:receipt-text-outline\` |
-| \`sensor.${basePrefix}_${primarySlug}_water_consumption\` | Water Consumption | \`water\` / \`measurement\` | \`L\` | \`mdi:water\` |
-| \`sensor.${basePrefix}_${primarySlug}_meter_reading\` | Meter Reading | \`water\` / \`total_increasing\` | \`m³\` | \`mdi:water-meter\` |
-| \`sensor.${basePrefix}_${primarySlug}_due_date\` | Due Date | \`date\` | — | \`mdi:calendar-clock\` |
-| \`sensor.${basePrefix}_${primarySlug}_water_charges\` | Water Charges | \`monetary\` | \`INR\` | \`mdi:water-pump\` |
-| \`sensor.${basePrefix}_${primarySlug}_sanitary_charges\` | Sanitary Charges | \`monetary\` | \`INR\` | \`mdi:pipe\` |
-| \`sensor.${basePrefix}_${primarySlug}_arrears\` | Arrears | \`monetary\` | \`INR\` | \`mdi:alert-circle-outline\` |
-| \`sensor.${basePrefix}_${primarySlug}_last_payment\` | Last Payment | \`monetary\` | \`INR\` | \`mdi:check-decagram-outline\` |
-| \`binary_sensor.${basePrefix}_${primarySlug}_bill_overdue\` | Bill Overdue | \`problem\` | — | \`mdi:calendar-check-outline\` / \`mdi:receipt-text-remove\` |
-| \`binary_sensor.${basePrefix}_${primarySlug}_high_usage_alert\` | High Usage Alert | \`problem\` | — | \`mdi:water-check-outline\` / \`mdi:pipe-leak\` |
+| \`sensor.${basePrefix}_${primarySlug}_current_bill\` | Current Bill | \`350.00 INR\` | \`monetary\` / \`total\` | \`mdi:receipt-text-outline\` |
+| \`sensor.${basePrefix}_${primarySlug}_water_consumption\` | Water Consumption | \`17000 L\` | \`water\` / \`measurement\` | \`mdi:water\` |
+| \`sensor.${basePrefix}_${primarySlug}_meter_reading\` | Meter Reading | \`2057.00 m³\` | \`water\` / \`total_increasing\` | \`mdi:water-meter\` |
+| \`sensor.${basePrefix}_${primarySlug}_due_date\` | Due Date | \`2026-11-25\` | \`date\` | \`mdi:calendar-clock\` |
+| \`sensor.${basePrefix}_${primarySlug}_water_charges\` | Water Charges | \`200.00 INR\` | \`monetary\` | \`mdi:water-pump\` |
+| \`sensor.${basePrefix}_${primarySlug}_sanitary_charges\` | Sanitary Charges | \`100.00 INR\` | \`monetary\` | \`mdi:pipe\` |
+| \`sensor.${basePrefix}_${primarySlug}_arrears\` | Arrears | \`0.00 INR\` | \`monetary\` | \`mdi:alert-circle-outline\` |
+| \`sensor.${basePrefix}_${primarySlug}_last_payment\` | Last Payment | \`501.00 INR\` | \`monetary\` | \`mdi:check-decagram-outline\` |
+| \`binary_sensor.${basePrefix}_${primarySlug}_bill_overdue\` | Bill Overdue | \`off\` / \`on\` | \`problem\` | \`mdi:calendar-check-outline\` → \`mdi:receipt-text-remove\` |
+| \`binary_sensor.${basePrefix}_${primarySlug}_high_usage_alert\` | High Usage Alert | \`off\` / \`on\` | \`problem\` | \`mdi:water-check-outline\` → \`mdi:pipe-leak\` |
+
+### Example Sensor Attributes
+
+\`sensor.${basePrefix}_${primarySlug}_current_bill\` exposes structured metadata for templates and automations:
+
+\`\`\`yaml
+state: "350.00"
+unit_of_measurement: INR
+rr_number: "${primaryRr}"
+consumer_name: "ADITYA VARADARAJAN"
+consumer_number: "94545"
+sub_division: "N11"
+bill_number: "${primaryRr}110"
+bill_date: "2026-11-10"
+bill_status: "Due"
+tariff_category: "Domestic"
+amount_after_due_date: 356.0
+\`\`\`
+
+\`sensor.${basePrefix}_${primarySlug}_meter_reading\` tracks cumulative cubic meters (\`m³\`) for the Energy Dashboard:
+
+\`\`\`yaml
+state: "2057.00"
+unit_of_measurement: m³
+device_class: water
+state_class: total_increasing
+rr_number: "${primaryRr}"
+previous_reading_m3: 2040.0
+energy_dashboard_compatible: true
+\`\`\`
 
 ---
 
@@ -523,35 +600,147 @@ Every configured Account ID (e.g. \`${primaryRr}\`) creates its own Device (**\`
 
 1. Open **Settings → Dashboards → Energy**.
 2. Scroll to **Water Consumption** and click **Add Water Source**.
-3. Pick \`sensor.${basePrefix}_${primarySlug}_meter_reading\` (repeat for every added BWSSB Account ID).
-4. Select **Use an entity with the total cost** and choose \`sensor.${basePrefix}_${primarySlug}_current_bill\`.
+3. Select \`sensor.${basePrefix}_${primarySlug}_meter_reading\` (repeat for every configured BWSSB Account ID such as \`sensor.${basePrefix}_${secondarySlug}_meter_reading\`).
+4. Under cost tracking, pick **Use an entity with the total cost** and select \`sensor.${basePrefix}_${primarySlug}_current_bill\`.
 
 ---
 
-## Ready-to-Use Automation & Dashboard Examples
+## Automation Examples
 
-Full multi-account YAML files are included in the \`examples/\` folder:
+Copy any of the automations below into \`automations.yaml\` (or import the full multi-account pack from \`examples/automations.yaml\`).
 
-- \`examples/automations.yaml\`:
-  - **Due Date Reminder**: Sends a mobile notification \`${opts.dueReminderDays}\` days before and on the due date with a **Pay via Sajala** action button.
-  - **Overdue Bill Escalation**: Creates a persistent dashboard banner + mobile alert when \`bill_overdue\` turns \`on\`.
-  - **High Consumption / Leak Detection**: Alerts when monthly consumption crosses \`${thresholdKl} kL\` so you can inspect overhead tank float valves or sumps.
-  - **Weekly Sunday Water Digest**: Consolidates bill balance and cumulative \`m³\` meter readings across \`${accounts.join(', ')}\`.
-  - **Morning Portal Refresh**: Calls \`bwssb.refresh_bill\` daily at \`06:30\`.
-- \`examples/lovelace_dashboard.yaml\`: Multi-account Water Overview dashboard with quick action buttons, conditional overdue warnings, and 12-month bar chart.
-- \`examples/scripts.yaml\`: Interactive helper scripts (\`bwssb_refresh_all_accounts\`, \`bwssb_send_bill_digest_now\`).
+### 1. Bill Due Date Reminder with Sajala Quick Pay Button
+
+Sends an actionable mobile push notification **${dueDays} days before** and **on the due date** with a one-tap **Pay via Sajala** URI button:
+
+\`\`\`yaml
+alias: "BWSSB Bill Due Reminder (${primaryRr})"
+description: "Notify ${dueDays} days before due date and on due day for RR ${primaryRr}"
+mode: single
+trigger:
+  - platform: time
+    at: "09:00:00"
+condition:
+  - condition: template
+    value_template: >
+      {% set due = strptime(states('sensor.${basePrefix}_${primarySlug}_due_date'), '%Y-%m-%d', none) %}
+      {% if due is not none and states('sensor.${basePrefix}_${primarySlug}_current_bill') | float(0) > 0 %}
+        {{ (due.date() - now().date()).days in [0, ${dueDays}] }}
+      {% else %}
+        false
+      {% endif %}
+action:
+  - service: ${notify}
+    data:
+      title: "BWSSB Water Bill Due (${primaryRr})"
+      message: >
+        Bill of ₹{{ states('sensor.${basePrefix}_${primarySlug}_current_bill') }}
+        ({{ states('sensor.${basePrefix}_${primarySlug}_water_consumption') }} L) is due on
+        {{ states('sensor.${basePrefix}_${primarySlug}_due_date') }}.
+      data:
+        notification_icon: mdi:receipt-text-outline
+        actions:
+          - action: URI
+            title: Pay via Sajala
+            uri: https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx
+\`\`\`
+
+### 2. High Water Consumption / Possible Pipe Leak Alert
+
+Monitors all configured accounts and alerts immediately if monthly usage crosses \`${thresholdKl} kL\`:
+
+\`\`\`yaml
+alias: "BWSSB High Water Consumption / Leak Alert"
+mode: parallel
+trigger:
+  - platform: state
+    entity_id:
+      - binary_sensor.${basePrefix}_${primarySlug}_high_usage_alert
+      - binary_sensor.${basePrefix}_${secondarySlug}_high_usage_alert
+    to: "on"
+action:
+  - service: ${notify}
+    data:
+      title: "High BWSSB Water Usage Detected"
+      message: >
+        {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}
+        exceeded ${thresholdKl} kL. Check overhead tank float valves and underground sump lines.
+      data:
+        notification_icon: mdi:pipe-leak
+\`\`\`
+
+### 3. Overdue Bill Escalation & Persistent Dashboard Banner
+
+\`\`\`yaml
+alias: "BWSSB Overdue Bill Escalation Alert"
+mode: parallel
+trigger:
+  - platform: state
+    entity_id:
+      - binary_sensor.${basePrefix}_${primarySlug}_bill_overdue
+      - binary_sensor.${basePrefix}_${secondarySlug}_bill_overdue
+    to: "on"
+action:
+  - service: persistent_notification.create
+    data:
+      notification_id: "bwssb_overdue_{{ trigger.entity_id }}"
+      title: "BWSSB Water Bill Overdue"
+      message: >
+        {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }} is overdue.
+        Pay via BWSSB Sajala Quick Pay to avoid penalty interest.
+  - service: ${notify}
+    data:
+      title: "Overdue BWSSB Water Bill"
+      message: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }} requires payment."
+      data:
+        notification_icon: mdi:receipt-text-remove
+\`\`\`
+
+### 4. Weekly Sunday Water & Bill Digest + Morning Sync
+
+\`\`\`yaml
+alias: "BWSSB Weekly Sunday Water & Bill Digest"
+mode: single
+trigger:
+  - platform: time
+    at: "19:30:00"
+condition:
+  - condition: time
+    weekday:
+      - sun
+action:
+  - service: ${notify}
+    data:
+      title: "BWSSB Weekly Water Summary"
+      message: |
+        • ${primaryRr}: ₹{{ states('sensor.${basePrefix}_${primarySlug}_current_bill') }} due {{ states('sensor.${basePrefix}_${primarySlug}_due_date') }} | Meter {{ states('sensor.${basePrefix}_${primarySlug}_meter_reading') }} m³
+        • ${secondaryRr}: ₹{{ states('sensor.${basePrefix}_${secondarySlug}_current_bill') }} due {{ states('sensor.${basePrefix}_${secondarySlug}_due_date') }} | Meter {{ states('sensor.${basePrefix}_${secondarySlug}_meter_reading') }} m³
+      data:
+        notification_icon: mdi:water-meter
+\`\`\`
+
+---
+
+## Dashboard & Scripts Examples
+
+Complete ready-to-import files are also included in the \`examples/\` folder:
+
+- \`examples/automations.yaml\` — All 5 multi-account automations pre-wired for \`${accounts.join(', ')}\`.
+- \`examples/lovelace_dashboard.yaml\` — Multi-account Water Overview dashboard with quick **Refresh All** & **Sajala Quick Pay** buttons, conditional overdue warnings, and a 12-month bar graph.
+- \`examples/scripts.yaml\` — Helper scripts (\`bwssb_refresh_all_accounts\` and \`bwssb_send_bill_digest_now\`).
 
 ---
 
 ## Services
 
 ### \`bwssb.refresh_bill\` (\`mdi:water-sync\`)
-Force an immediate poll for one or all configured BWSSB Account IDs:
+
+Force an immediate poll of BWSSB for a specific Account ID or all configured accounts:
 
 \`\`\`yaml
 service: bwssb.refresh_bill
 data:
-  rr_number: "${primaryRr}" # Optional; omit to refresh all accounts
+  rr_number: "${primaryRr}" # Optional; omit to refresh all configured accounts
 \`\`\`
 `;
 }
@@ -1591,6 +1780,7 @@ class BwssbBillOverdueSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Bina
     _attr_translation_key = "bill_overdue"
     _attr_name = "Bill Overdue"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_icon = "mdi:calendar-check-outline"
     _attr_attribution = ATTRIBUTION
 
     def __init__(self, coordinator: BwssbDataUpdateCoordinator, rr_number: str) -> None:
@@ -1623,6 +1813,7 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
     _attr_translation_key = "high_usage_alert"
     _attr_name = "High Usage Alert"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_icon = "mdi:water-check-outline"
     _attr_attribution = ATTRIBUTION
 
     def __init__(
@@ -1712,6 +1903,22 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
     "error": {
       "invalid_rr_number": "Enter one or more valid comma-separated BWSSB RR Numbers."
     }
+  },
+  "entity": {
+    "sensor": {
+      "current_bill": { "name": "Current Bill" },
+      "water_consumption": { "name": "Water Consumption" },
+      "meter_reading": { "name": "Meter Reading" },
+      "due_date": { "name": "Due Date" },
+      "water_charges": { "name": "Water Charges" },
+      "sanitary_charges": { "name": "Sanitary Charges" },
+      "arrears": { "name": "Arrears" },
+      "last_payment": { "name": "Last Payment" }
+    },
+    "binary_sensor": {
+      "bill_overdue": { "name": "Bill Overdue" },
+      "high_usage_alert": { "name": "High Usage Alert" }
+    }
   }
 }
 `;
@@ -1732,7 +1939,7 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
   "name": "BWSSB Water Billing & Usage",
   "content_in_root": false,
   "render_readme": true,
-  "homeassistant": "2024.1.0"
+  "homeassistant": "2024.2.0"
 }
 `;
 

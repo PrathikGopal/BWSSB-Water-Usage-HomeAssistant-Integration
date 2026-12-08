@@ -248,14 +248,16 @@ export function YamlGeneratorPanel({ config, onChangeConfig }: YamlGeneratorPane
                   </h3>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  The integration ZIP bundles transparent PNG brand icons inside{' '}
+                  When added to Home Assistant, the integration automatically displays transparent light and dark brand icons from{' '}
                   <span className="font-mono text-slate-900">custom_components/bwssb/brand/</span>{' '}
                   (<span className="font-mono text-slate-900">icon.png</span>,{' '}
                   <span className="font-mono text-slate-900">icon@2x.png</span>,{' '}
+                  <span className="font-mono text-slate-900">dark_icon.png</span>,{' '}
                   <span className="font-mono text-slate-900">logo.png</span>,{' '}
-                  <span className="font-mono text-slate-900">icon.svg</span>) plus{' '}
+                  <span className="font-mono text-slate-900">dark_logo.png</span>,{' '}
+                  <span className="font-mono text-slate-900">icon.svg</span>) in <strong>Add Integration</strong> &amp; Devices, plus{' '}
                   <span className="font-mono text-slate-900">custom_components/bwssb/icons.json</span>{' '}
-                  for dynamic entity and alert state icons.
+                  for state-aware entity and service icons.
                 </p>
               </div>
             </div>

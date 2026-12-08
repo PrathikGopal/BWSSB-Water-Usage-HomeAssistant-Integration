@@ -47,6 +47,8 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
   const parsedIcons = JSON.parse(iconsFile.content);
   assert.equal(parsedIcons.entity.sensor.meter_reading.default, 'mdi:water-meter');
   assert.equal(parsedIcons.entity.binary_sensor.high_usage_alert.state.on, 'mdi:pipe-leak');
+  assert.equal(parsedIcons.entity.binary_sensor.high_usage_alert.state.off, 'mdi:water-check-outline');
+  assert.equal(parsedIcons.entity.binary_sensor.bill_overdue.state.off, 'mdi:calendar-check-outline');
   assert.equal(parsedIcons.services.refresh_bill.service, 'mdi:water-sync');
 
   const brandSvg = files.find((f) => f.path === 'custom_components/bwssb/brand/icon.svg');
@@ -116,6 +118,8 @@ test('generateIntegrationFiles builds multi-account bundle with README, examples
     notifyService: 'notify.mobile_app_pixel',
   });
   assert.ok(readme.includes('custom_components/bwssb/brand/icon.png'));
+  assert.ok(readme.includes('custom_components/bwssb/brand/dark_icon.png'));
+  assert.ok(readme.includes('## Automation Examples'));
   assert.ok(readme.includes('examples/automations.yaml'));
 });
 

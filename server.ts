@@ -466,12 +466,17 @@ async function startServer() {
     if (fs.existsSync(icon256Path)) {
       const icon256Buf = fs.readFileSync(icon256Path);
       zip.file('custom_components/bwssb/brand/icon.png', icon256Buf);
+      zip.file('custom_components/bwssb/brand/dark_icon.png', icon256Buf);
+      zip.file('custom_components/bwssb/brand/logo.png', icon256Buf);
+      zip.file('custom_components/bwssb/brand/dark_logo.png', icon256Buf);
       zip.file('assets/icon.png', icon256Buf);
     }
     if (fs.existsSync(icon512Path)) {
       const icon512Buf = fs.readFileSync(icon512Path);
       zip.file('custom_components/bwssb/brand/icon@2x.png', icon512Buf);
-      zip.file('custom_components/bwssb/brand/logo.png', icon512Buf);
+      zip.file('custom_components/bwssb/brand/dark_icon@2x.png', icon512Buf);
+      zip.file('custom_components/bwssb/brand/logo@2x.png', icon512Buf);
+      zip.file('custom_components/bwssb/brand/dark_logo@2x.png', icon512Buf);
       zip.file('assets/logo.png', icon512Buf);
     }
 
