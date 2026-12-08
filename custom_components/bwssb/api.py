@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from html.parser import HTMLParser
 import logging
 import re
 import ssl
 from typing import Any
 
 import aiohttp
-from bs4 import BeautifulSoup
 
 from .const import (
     AUTH_MODE_BBPS,
@@ -100,32 +100,148 @@ def _parse_date(value: str | None) -> date | None:
     return None
 
 
+class _BwssbHtmlExtractor(HTMLParser):
+    """Dependency-free HTML parser for BWSSB ASP.NET Quick Pay pages and tables."""
+
+    _BLOCK_TAGS = frozenset({"tr", "td", "th", "p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
+    _ID_TAGS = frozenset({"span", "td", "div", "label", "th", "p"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title: str = ""
+        self.hidden_inputs: dict[str, str] = {}
+        self.inputs: list[dict[str, str]] = []
+        self.postback_href: str | None = None
+        self.kv: dict[str, str] = {}
+        self._in_title = False
+        self._title_buf: list[str] = []
+        self._tr_cells: list[str] = []
+        self._in_tr = False
+        self._cell_buf: list[str] | None = None
+        self._id_stack: list[tuple[str, str, list[str]]] = []
+        self._button_ctx: dict[str, Any] | None = None
+        self._text_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if t == "title":
+            self._in_title = True
+            self._title_buf = []
+        elif t == "tr":
+            self._in_tr = True
+            self._tr_cells = []
+        elif t in ("td", "th") and self._in_tr:
+            self._cell_buf = []
+        elif t == "input":
+            inp_type = attr_map.get("type", "text").lower()
+            name = attr_map.get("name", "")
+            val = attr_map.get("value", "")
+            if inp_type == "hidden" and name:
+                self.hidden_inputs[name] = val
+            if name:
+                self.inputs.append({
+                    "tag": "input",
+                    "type": inp_type,
+                    "name": name,
+                    "id": attr_map.get("id", ""),
+                    "placeholder": attr_map.get("placeholder", ""),
+                    "value": val,
+                })
+        elif t == "button":
+            self._button_ctx = {
+                "tag": "button",
+                "type": attr_map.get("type", "submit").lower(),
+                "name": attr_map.get("name", ""),
+                "id": attr_map.get("id", ""),
+                "placeholder": attr_map.get("placeholder", ""),
+                "value": attr_map.get("value", ""),
+                "buf": [],
+            }
+        elif t == "a" and self.postback_href is None:
+            href = attr_map.get("href", "")
+            if "__doPostBack" in href:
+                self.postback_href = href
+
+        el_id = attr_map.get("id", "")
+        if el_id and (t in self._ID_TAGS or "lbl" in el_id.lower() or "txt" in el_id.lower()):
+            self._id_stack.append((t, el_id.lower(), []))
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "title" and self._in_title:
+            self.title = " ".join("".join(self._title_buf).split())
+            self._in_title = False
+        elif t in ("td", "th") and self._cell_buf is not None:
+            cell_text = " ".join("".join(self._cell_buf).split())
+            self._tr_cells.append(cell_text)
+            self._cell_buf = None
+        elif t == "tr" and self._in_tr:
+            for idx in range(0, len(self._tr_cells) - 1, 2):
+                key = self._tr_cells[idx].lower().rstrip(":*").strip()
+                val = self._tr_cells[idx + 1].strip()
+                if key and val:
+                    self.kv[key] = val
+            self._in_tr = False
+            self._tr_cells = []
+        elif t == "button" and self._button_ctx is not None:
+            btn_text = " ".join("".join(self._button_ctx["buf"]).split())
+            if self._button_ctx["name"]:
+                self.inputs.append({
+                    "tag": "button",
+                    "type": self._button_ctx["type"],
+                    "name": self._button_ctx["name"],
+                    "id": self._button_ctx["id"],
+                    "placeholder": self._button_ctx["placeholder"],
+                    "value": self._button_ctx["value"] or btn_text,
+                })
+            self._button_ctx = None
+
+        for i in range(len(self._id_stack) - 1, -1, -1):
+            open_tag, el_id, buf = self._id_stack[i]
+            if open_tag == t:
+                self._id_stack.pop(i)
+                text = " ".join("".join(buf).split())
+                if text and len(text) < 200:
+                    self.kv.setdefault(el_id, text)
+                break
+
+        if t in self._BLOCK_TAGS:
+            self._text_parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not data:
+            return
+        if self._in_title:
+            self._title_buf.append(data)
+        if self._cell_buf is not None:
+            self._cell_buf.append(data)
+        if self._button_ctx is not None:
+            self._button_ctx["buf"].append(data)
+        for _, _, buf in self._id_stack:
+            buf.append(data)
+        self._text_parts.append(data)
+
+    def extract_text_kv(self) -> None:
+        full_text = "".join(self._text_parts)
+        for line in full_text.splitlines():
+            clean_line = " ".join(line.split())
+            if ":" in clean_line and len(clean_line) < 160:
+                k, v = clean_line.split(":", 1)
+                k_clean = k.strip().lower().rstrip("*")
+                v_clean = v.strip()
+                if k_clean and v_clean:
+                    self.kv.setdefault(k_clean, v_clean)
+
+
 def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
     """Parse BWSSB Sajala ASP.NET HTML tables & labels into bill & meter reading details."""
-    soup = BeautifulSoup(html, "html.parser")
-    kv: dict[str, str] = {}
-
-    for row in soup.find_all("tr"):
-        cells = [c.get_text(" ", strip=True) for c in row.find_all(["th", "td"])]
-        for idx in range(0, len(cells) - 1, 2):
-            key = cells[idx].lower().rstrip(":*").strip()
-            val = cells[idx + 1].strip()
-            if key and val:
-                kv[key] = val
-
-    for el in soup.select("[id*='lbl'], [id*='txt'], span[id], td[id], div[id], label[id]"):
-        el_id = (el.get("id") or "").lower()
-        text = el.get_text(" ", strip=True)
-        if el_id and text and len(text) < 200:
-            kv.setdefault(el_id, text)
-
-    for line in soup.get_text("\n", strip=True).splitlines():
-        if ":" in line and len(line) < 160:
-            k, v = line.split(":", 1)
-            k_clean = k.strip().lower().rstrip("*")
-            v_clean = v.strip()
-            if k_clean and v_clean:
-                kv.setdefault(k_clean, v_clean)
+    parser = _BwssbHtmlExtractor()
+    parser.feed(html)
+    parser.close()
+    parser.extract_text_kv()
+    kv = parser.kv
 
     def pick(*candidates: str) -> str | None:
         for key, val in kv.items():
@@ -290,45 +406,41 @@ class BwssbApiClient:
                 last_err = BwssbOtpError("BWSSB Sajala Quick Pay requires CAPTCHA verification")
                 break
 
-            soup = BeautifulSoup(landing_html, "html.parser")
-            payload: dict[str, str] = {}
-            for hidden in soup.select("input[type='hidden'][name]"):
-                name = hidden.get("name")
-                if name:
-                    payload[name] = hidden.get("value", "")
+            form_parser = _BwssbHtmlExtractor()
+            form_parser.feed(landing_html)
+            form_parser.close()
+            payload: dict[str, str] = dict(form_parser.hidden_inputs)
 
             if "__VIEWSTATE" not in payload:
                 last_err = BwssbApiError(
                     f"{target_url} did not return ASP.NET __VIEWSTATE (page title: "
-                    f"{soup.title.get_text(strip=True) if soup.title else 'unknown'})"
+                    f"{form_parser.title or 'unknown'})"
                 )
                 continue
 
             rr_field = None
-            for inp in soup.select("input[name]"):
-                inp_type = (inp.get("type") or "text").lower()
+            for inp in form_parser.inputs:
+                inp_type = inp["type"]
                 if inp_type in ("hidden", "submit", "button", "checkbox", "radio"):
                     continue
-                ident = f"{inp.get('name', '')} {inp.get('id', '')} {inp.get('placeholder', '')}".lower()
+                ident = f"{inp['name']} {inp['id']} {inp['placeholder']}".lower()
                 if "rr" in ident or "txt" in ident:
-                    rr_field = inp.get("name")
+                    rr_field = inp["name"]
                     break
 
             submit_field = None
             submit_val = "Submit"
-            for btn in soup.select("input[type='submit'][name], button[type='submit'][name]"):
-                bname = btn.get("name")
-                if bname:
-                    submit_field = bname
-                    submit_val = btn.get("value") or btn.get_text(strip=True) or "Submit"
+            for btn in form_parser.inputs:
+                if btn["type"] == "submit" and btn["name"]:
+                    submit_field = btn["name"]
+                    submit_val = btn["value"] or "Submit"
                     break
 
             payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
             if submit_field:
                 payload[submit_field] = submit_val
             else:
-                postback = soup.select_one("a[href*='__doPostBack']")
-                href = postback.get("href", "") if postback else ""
+                href = form_parser.postback_href or ""
                 m = re.search(r"__doPostBack\(([^,)]+)", href)
                 if m:
                     payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')

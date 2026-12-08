@@ -56,7 +56,7 @@ When you install `custom_components/bwssb` in Home Assistant, icons are loaded a
 | `custom_components/bwssb/brand/icon.svg` | Scalable SVG vector icon source |
 | `custom_components/bwssb/icons.json` | Maps every `translation_key` to MDI icons (`mdi:water-meter`, `mdi:receipt-text-outline`, `mdi:water-sync`) and swaps binary alerts when `on` (`mdi:pipe-leak`, `mdi:receipt-text-remove`) |
 
-> **Cache tip:** If upgrading an existing copy of `custom_components/bwssb`, restart Home Assistant and hard-refresh your browser (`Ctrl+Shift+R` / `Cmd+Shift+R`) so Home Assistant picks up the bundled `brand/` assets right away.
+> **One-time restart note:** Home Assistant Core only needs **one** restart when first adding (or upgrading) `custom_components/bwssb` files on disk so it discovers the integration and brand icons. Because this integration uses zero external `pip` dependencies, **everything post-install** — adding RR Numbers, editing accounts under **Configure**, clicking **⋮ → Reload**, refreshing bills, or calling `bwssb.import_bill` — applies **live without restarting Home Assistant**.
 
 ---
 
@@ -70,23 +70,23 @@ When you install `custom_components/bwssb` in Home Assistant, icons are loaded a
    `https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration`
 3. Select Type / Category **Integration** and click **Add**.
 4. Open **BWSSB Water Billing & Usage** and click **Download**.
-5. Restart Home Assistant (**Settings → System → Restart**).
+5. **Restart Home Assistant once** (**Settings → System → Restart**) so Home Assistant registers the new integration and bundled icons.
 
 #### Option B: Manual Installation from Exported ZIP
 1. Click **Download ZIP** in BWSSB Studio to generate `bwssb-home-assistant-integration.zip`.
 2. Copy `custom_components/bwssb/` into `/config/custom_components/bwssb/` on your Home Assistant host.
-3. Restart Home Assistant (**Settings → System → Restart**).
+3. **Restart Home Assistant once** (**Settings → System → Restart**).
 
-### Step 2: Add Accounts via UI (**Add Integration**)
+### Step 2: Add Accounts via UI (**Add Integration — Zero Restarts**)
 
-1. Open **Settings → Devices & Services → + Add Integration**.
+1. Open **Settings → Devices & Services → + Add Integration** (no restart needed).
 2. Search for **BWSSB Water Billing & Usage** (your bundled droplet meter icon appears beside the listing).
 3. Enter **only your RR Number(s)** — no user account, username, or password is asked:
    - **BWSSB Account ID / RR Number(s)**: Single RR (`N-353449`) or comma-separated list (`N-353449, E448219`).
    - **Account Group Label (optional)**: Friendly label such as `Home & Rental Meters`.
    - **Polling Interval**: `1–24` hours (default `6 h`).
    - **High Usage Alert Threshold**: Threshold in `kL` (default `35 kL` = `35,000 L`).
-4. Click **Submit**. Home Assistant automatically fetches water bill and meter reading details from BWSSB Quick Pay using only the RR Number and registers a dedicated Device for each Account ID.
+4. Click **Submit**. Home Assistant automatically fetches water bill and meter reading details from BWSSB Quick Pay using only the RR Number and registers a dedicated Device for each Account ID immediately — no restart required when adding extra accounts or updating options under **Configure**.
    - If Quick Pay blocks unattended scraping with an OTP/CAPTCHA challenge or `.gov.in` SSL verification error during setup, Home Assistant opens a **Connection Fallback** screen displaying the exact diagnostic message where you can **save the RR Number(s) anyway to sync in the background**, disable strict SSL certificate verification for `.gov.in`, or attach an optional JSON Relay URL.
 
 ---

@@ -35,7 +35,8 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(manifest);
   const parsedManifest = JSON.parse(manifest.content);
   assert.equal(parsedManifest.domain, 'bwssb');
-  assert.equal(parsedManifest.version, '1.3.0');
+  assert.equal(parsedManifest.version, '1.3.1');
+  assert.deepEqual(parsedManifest.requirements, []);
   assert.equal(parsedManifest.config_flow, true);
   assert.deepEqual(parsedManifest.codeowners, ['@PrathikGopal']);
   assert.ok(parsedManifest.documentation.includes('BWSSB-Water-Usage-HomeAssistant-Integration'));
@@ -60,6 +61,8 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(apiPy?.content.includes('OP_LEGACY_SERVER_CONNECT'));
   assert.ok(apiPy?.content.includes('aiohttp.ClientTimeout(total=15)'));
   assert.ok(apiPy?.content.includes('BwssbOtpError'));
+  assert.ok(apiPy?.content.includes('HTMLParser'));
+  assert.ok(!apiPy?.content.includes('from bs4 import'));
 
   const iconsFile = files.find((f) => f.path === 'custom_components/bwssb/icons.json');
   assert.ok(iconsFile);
@@ -85,6 +88,7 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
 
   const initPy = files.find((f) => f.path === 'custom_components/bwssb/__init__.py');
   assert.ok(initPy?.content.includes('import_bill'));
+  assert.ok(initPy?.content.includes('async_remove'));
 
   const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
   assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
