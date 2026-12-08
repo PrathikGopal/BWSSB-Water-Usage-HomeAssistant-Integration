@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validateRrNumber,
+  parseAccountIdsInput,
   calculateBwssbTariff,
   parseBwssbBillHtml,
   mapBillToHaEntities,
@@ -36,6 +37,13 @@ test('validateRrNumber accepts valid BWSSB formats including hyphenated N-353449
 
   const invalidNoDigits = validateRrNumber('ABCDEF');
   assert.equal(invalidNoDigits.valid, false);
+});
+
+test('parseAccountIdsInput parses comma/whitespace separated RR numbers and deduplicates', () => {
+  const res = parseAccountIdsInput('n-353449, E448219; n-353449 bad');
+  assert.deepEqual(res.validIds, ['N-353449', 'E448219']);
+  assert.deepEqual(res.duplicates, ['N-353449']);
+  assert.deepEqual(res.invalidIds, ['bad']);
 });
 
 test('calculateBwssbTariff computes domestic slab breakdown accurately', () => {
@@ -144,10 +152,11 @@ test('mapBillToHaEntities generates Energy Dashboard compatible meter sensor and
   assert.equal(spikeSensor?.state, 'on');
 });
 
-test('generateIntegrationFiles builds valid Home Assistant custom_components/bwssb bundle', () => {
+test('generateIntegrationFiles builds multi-account post-install custom_components/bwssb bundle', () => {
   const files = generateIntegrationFiles({
-    rrNumber: 'NW731048',
-    authMode: 'sajala_otp',
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -163,23 +172,37 @@ test('generateIntegrationFiles builds valid Home Assistant custom_components/bws
   assert.equal(parsedManifest.config_flow, true);
 
   const constPy = files.find((f) => f.path === 'custom_components/bwssb/const.py');
-  assert.ok(constPy?.content.includes('DEFAULT_RR_NUMBER = "NW731048"'));
+  assert.ok(constPy?.content.includes('CONF_RR_NUMBERS = "rr_numbers"'));
+  assert.ok(!constPy?.content.includes('DEFAULT_RR_NUMBER'));
   assert.ok(constPy?.content.includes('DEFAULT_SCAN_INTERVAL_HOURS = 12'));
 
+  const configFlowPy = files.find((f) => f.path === 'custom_components/bwssb/config_flow.py');
+  assert.ok(configFlowPy?.content.includes('_parse_rr_numbers'));
+  assert.ok(configFlowPy?.content.includes('vol.Required(CONF_RR_NUMBERS, default="")'));
+  assert.ok(configFlowPy?.content.includes('async_fetch_accounts'));
+  assert.ok(configFlowPy?.content.includes('BwssbOptionsFlowHandler'));
+
+  const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
+  assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
+  assert.ok(sensorPy?.content.includes('self.coordinator.data.get(self._rr_number)'));
+
   const lovelace = generateLovelaceYaml({
-    rrNumber: 'NW731048',
-    authMode: 'sajala_otp',
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
     dueReminderDays: 4,
     notifyService: 'notify.mobile_app_pixel',
   });
-  assert.ok(lovelace.includes('sensor.bwssb_home_meter_reading'));
+  assert.ok(lovelace.includes('sensor.bwssb_home_n_353449_meter_reading'));
+  assert.ok(lovelace.includes('sensor.bwssb_home_e448219_meter_reading'));
 
   const automation = generateAutomationYaml({
-    rrNumber: 'NW731048',
-    authMode: 'sajala_otp',
+    rrNumber: 'N-353449',
+    accountIds: ['N-353449', 'E448219'],
+    authMode: 'owc_portal',
     scanIntervalHours: 12,
     highUsageThresholdKl: 40,
     entityPrefix: 'bwssb_home',
@@ -187,5 +210,18 @@ test('generateIntegrationFiles builds valid Home Assistant custom_components/bws
     notifyService: 'notify.mobile_app_pixel',
   });
   assert.ok(automation.includes('service: notify.mobile_app_pixel'));
-  assert.ok(automation.includes('binary_sensor.bwssb_home_high_usage_alert'));
+  assert.ok(automation.includes('binary_sensor.bwssb_home_n_353449_high_usage_alert'));
+  assert.ok(automation.includes('binary_sensor.bwssb_home_e448219_high_usage_alert'));
+});
+
+test('mapBillToHaEntities supports accountScoped prefix for multi-account HA devices', () => {
+  const entities = mapBillToHaEntities(SAMPLE_BWSSB_PROFILES[0], {
+    entityPrefix: 'bwssb',
+    highUsageThresholdKl: 35,
+    accountScoped: true,
+    referenceDate: '2026-12-08',
+  });
+  const meter = entities.find((e) => e.entity_id === 'sensor.bwssb_n_353449_meter_reading');
+  assert.ok(meter);
+  assert.equal(meter.state, '2057.00');
 });

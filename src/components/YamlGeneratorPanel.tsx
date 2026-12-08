@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { slugifyRrForEntity } from '../lib/bwssb';
 import {
   generateAutomationYaml,
   generateLovelaceYaml,
+  resolveAccountIds,
   type IntegrationConfigOptions,
 } from '../lib/haTemplates';
 
@@ -179,19 +181,28 @@ export function YamlGeneratorPanel({ config, onChangeConfig }: YamlGeneratorPane
         {activeTab === 'energy' ? (
           <div className="p-6 space-y-4 text-sm text-slate-700">
             <h3 className="text-base font-semibold text-slate-900">
-              Add BWSSB to Home Assistant Water Energy Dashboard
+              Add BWSSB Accounts to Home Assistant Water Energy Dashboard
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed max-w-3xl">
-              Because <span className="font-mono text-slate-900">sensor.{config.entityPrefix || 'bwssb'}_meter_reading</span> sets{' '}
+              Each Account ID configured via <strong>Settings → Devices &amp; Services → Add Integration</strong> exposes its own{' '}
               <span className="font-mono text-slate-900">device_class: water</span>,{' '}
-              <span className="font-mono text-slate-900">state_class: total_increasing</span>, and unit{' '}
-              <span className="font-mono text-slate-900">m³</span>, Home Assistant recognizes it natively in the Energy & Water Consumption dashboard without template sensors.
+              <span className="font-mono text-slate-900">state_class: total_increasing</span> (<span className="font-mono text-slate-900">m³</span>) meter reading entity, so you can track multiple homes or flats together in the Energy Dashboard.
             </p>
             <ol className="list-decimal pl-5 space-y-2 text-xs text-slate-700 leading-relaxed">
               <li>Open Home Assistant and navigate to <strong>Settings → Dashboards → Energy</strong>.</li>
-              <li>Scroll to <strong>Water Consumption</strong> and click <strong>Add Water Source</strong>.</li>
-              <li>Select <span className="font-mono text-slate-900">sensor.{config.entityPrefix || 'bwssb'}_meter_reading</span>.</li>
-              <li>Under cost tracking, select <strong>Use an entity with the total cost</strong> and pick <span className="font-mono text-slate-900">sensor.{config.entityPrefix || 'bwssb'}_current_bill</span> (INR).</li>
+              <li>Scroll to <strong>Water Consumption</strong> and click <strong>Add Water Source</strong> for each BWSSB Account ID:
+                <ul className="mt-1.5 list-disc pl-5 space-y-1 font-mono text-slate-900">
+                  {resolveAccountIds(config).map((rr) => {
+                    const scoped = `${config.entityPrefix || 'bwssb'}_${slugifyRrForEntity(rr)}`;
+                    return (
+                      <li key={rr}>
+                        sensor.{scoped}_meter_reading (cost: sensor.{scoped}_current_bill)
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+              <li>Under cost tracking for each source, select <strong>Use an entity with the total cost</strong> (INR).</li>
             </ol>
           </div>
         ) : (

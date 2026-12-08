@@ -25,6 +25,7 @@ export default function App() {
 
   const [config, setConfig] = useState<IntegrationConfigOptions>({
     rrNumber: SAMPLE_BWSSB_PROFILES[0].rrNumber,
+    accountIds: [SAMPLE_BWSSB_PROFILES[0].rrNumber, SAMPLE_BWSSB_PROFILES[1].rrNumber],
     authMode: 'owc_portal',
     scanIntervalHours: 6,
     highUsageThresholdKl: 35,
@@ -38,7 +39,13 @@ export default function App() {
 
   const handleSelectProfile = (rrNumber: string) => {
     setActiveRr(rrNumber);
-    setConfig((prev) => ({ ...prev, rrNumber }));
+    setConfig((prev) => ({
+      ...prev,
+      rrNumber,
+      accountIds: prev.accountIds?.includes(rrNumber)
+        ? prev.accountIds
+        : [rrNumber, ...(prev.accountIds || [])],
+    }));
   };
 
   const handleApplyParsedRecord = (record: BwssbBillRecord) => {
@@ -50,13 +57,21 @@ export default function App() {
       return [record, ...prev];
     });
     setActiveRr(record.rrNumber);
-    setConfig((prev) => ({ ...prev, rrNumber: record.rrNumber }));
+    setConfig((prev) => ({
+      ...prev,
+      rrNumber: record.rrNumber,
+      accountIds: prev.accountIds?.includes(record.rrNumber)
+        ? prev.accountIds
+        : [record.rrNumber, ...(prev.accountIds || [])],
+    }));
     setActiveSection('overview');
   };
 
   const handleDownloadZip = () => {
+    const accountList = config.accountIds?.length ? config.accountIds : [config.rrNumber];
     const params = new URLSearchParams({
       rrNumber: config.rrNumber,
+      accountIds: accountList.join(','),
       authMode: config.authMode,
       scanIntervalHours: String(config.scanIntervalHours),
       highUsageThresholdKl: String(config.highUsageThresholdKl),
@@ -66,7 +81,7 @@ export default function App() {
     });
     const link = document.createElement('a');
     link.href = `/api/bwssb/download-zip?${params.toString()}`;
-    link.download = `bwssb-home-assistant-${config.rrNumber.toLowerCase()}.zip`;
+    link.download = 'bwssb-home-assistant-integration.zip';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -182,7 +197,7 @@ export default function App() {
             </p>
           </div>
           <div className="text-xs text-slate-500 font-mono tabular-nums">
-            Target RR: {config.rrNumber}
+            Multi-Account Add Integration · Preview: {(config.accountIds?.length ? config.accountIds : [config.rrNumber]).join(', ')}
           </div>
         </div>
 

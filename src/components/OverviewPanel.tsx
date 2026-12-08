@@ -31,6 +31,7 @@ export function OverviewPanel({
       mapBillToHaEntities(activeRecord, {
         entityPrefix,
         highUsageThresholdKl,
+        accountScoped: true,
       }),
     [activeRecord, entityPrefix, highUsageThresholdKl]
   );

@@ -77,12 +77,19 @@ export interface HaMappingOptions {
   entityPrefix: string;
   highUsageThresholdKl: number;
   referenceDate?: string; // ISO date YYYY-MM-DD for deterministic overdue checks
+  accountScoped?: boolean;
 }
 
 export interface RrValidationResult {
   valid: boolean;
   normalized: string;
   error?: string;
+}
+
+export interface MultiAccountParseResult {
+  validIds: string[];
+  invalidIds: string[];
+  duplicates: string[];
 }
 
 export interface ParsedHtmlBill {
@@ -129,6 +136,42 @@ export function validateRrNumber(input: string): RrValidationResult {
     };
   }
   return { valid: true, normalized };
+}
+
+export function slugifyRrForEntity(rrNumber: string): string {
+  return rrNumber
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+export function parseAccountIdsInput(raw: string): MultiAccountParseResult {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const validIds: string[] = [];
+  const invalidIds: string[] = [];
+  const duplicates: string[] = [];
+  const seen = new Set<string>();
+
+  for (const token of tokens) {
+    const check = validateRrNumber(token);
+    if (!check.valid) {
+      invalidIds.push(token);
+      continue;
+    }
+    if (seen.has(check.normalized)) {
+      duplicates.push(check.normalized);
+      continue;
+    }
+    seen.add(check.normalized);
+    validIds.push(check.normalized);
+  }
+
+  return { validIds, invalidIds, duplicates };
 }
 
 export function calculateBwssbTariff(
@@ -384,12 +427,15 @@ export function mapBillToHaEntities(
   bill: BwssbBillRecord,
   options: HaMappingOptions
 ): HaEntityState[] {
-  const prefix = (options.entityPrefix || 'bwssb')
+  const basePrefix = (options.entityPrefix || 'bwssb')
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
     .replace(/^_+|_+$/g, '') || 'bwssb';
+  const rrSlug = slugifyRrForEntity(bill.rrNumber);
+  const prefix =
+    options.accountScoped && rrSlug ? `${basePrefix}_${rrSlug}` : basePrefix;
 
-  const today = options.referenceDate || '2026-12-07';
+  const today = options.referenceDate || '2026-12-08';
   const isOverdue = bill.status === 'Overdue' || (bill.status !== 'Paid' && bill.dueDate < today && bill.totalBillAmount > 0);
   const isHighUsage = bill.consumptionKl > options.highUsageThresholdKl;
 

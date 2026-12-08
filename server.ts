@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   validateRrNumber,
+  parseAccountIdsInput,
   parseBwssbBillHtml,
   calculateBwssbTariff,
   mapBillToHaEntities,
@@ -115,26 +116,38 @@ async function startServer() {
   app.use(express.json({ limit: '8mb' }));
 
   app.post('/api/bwssb/probe', async (req, res) => {
-    const rawRr = typeof req.body?.rrNumber === 'string' ? req.body.rrNumber : '';
-    const validation = validateRrNumber(rawRr);
-    if (!validation.valid) {
-      res.status(400).json({ error: validation.error });
+    const rawList = Array.isArray(req.body?.rrNumbers)
+      ? req.body.rrNumbers.join(',')
+      : typeof req.body?.rrNumber === 'string'
+      ? req.body.rrNumber
+      : '';
+    const parsedIds = parseAccountIdsInput(rawList);
+    if (!parsedIds.validIds.length || parsedIds.invalidIds.length) {
+      res.status(400).json({
+        error: parsedIds.invalidIds.length
+          ? `Invalid BWSSB RR Number(s): ${parsedIds.invalidIds.join(', ')}`
+          : 'Enter at least one valid BWSSB RR Number.',
+      });
       return;
     }
 
     const checks = await Promise.all(ALLOWLISTED_BWSSB_ENDPOINTS.map(probePortalEndpoint));
-    const matchedProfile =
-      SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === validation.normalized) ??
-      SAMPLE_BWSSB_PROFILES[0];
+    const accounts = parsedIds.validIds.map((rr) => {
+      const matched =
+        SAMPLE_BWSSB_PROFILES.find((p) => p.rrNumber === rr) ?? SAMPLE_BWSSB_PROFILES[0];
+      return {
+        ...matched,
+        rrNumber: rr,
+      };
+    });
 
     res.json({
-      rrNumber: validation.normalized,
+      rrNumber: parsedIds.validIds[0],
+      rrNumbers: parsedIds.validIds,
       checkedAt: new Date().toISOString(),
       endpoints: checks,
-      previewRecord: {
-        ...matchedProfile,
-        rrNumber: validation.normalized,
-      },
+      accounts,
+      previewRecord: accounts[0],
     });
   });
 
@@ -411,6 +424,11 @@ async function startServer() {
     const validation = validateRrNumber(rawRr);
     const rrNumber = validation.valid ? validation.normalized : 'N-353449';
 
+    const rawAccountIds =
+      typeof req.query.accountIds === 'string' ? req.query.accountIds : rrNumber;
+    const parsedAccounts = parseAccountIdsInput(rawAccountIds);
+    const accountIds = parsedAccounts.validIds.length ? parsedAccounts.validIds : [rrNumber];
+
     const authModeParam = typeof req.query.authMode === 'string' ? req.query.authMode : 'owc_portal';
     const authMode: IntegrationConfigOptions['authMode'] =
       authModeParam === 'sajala_otp' || authModeParam === 'bbps_bridge'
@@ -428,7 +446,8 @@ async function startServer() {
         : 'notify.mobile_app_phone';
 
     const files = generateIntegrationFiles({
-      rrNumber,
+      rrNumber: accountIds[0],
+      accountIds,
       authMode,
       scanIntervalHours: scanHours,
       highUsageThresholdKl: thresholdKl,
@@ -446,7 +465,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="bwssb-home-assistant-${rrNumber.toLowerCase()}.zip"`
+      'attachment; filename="bwssb-home-assistant-integration.zip"'
     );
     res.send(buffer);
   });

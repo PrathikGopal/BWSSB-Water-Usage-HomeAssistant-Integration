@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileCode2 } from 'lucide-react';
+import { Check, Copy, Download, FileCode2, Plus, X } from 'lucide-react';
 import { validateRrNumber } from '../lib/bwssb';
 import {
   generateIntegrationFiles,
+  resolveAccountIds,
   type IntegrationConfigOptions,
 } from '../lib/haTemplates';
 
@@ -18,11 +19,46 @@ export function IntegrationFilesPanel({
   onDownloadZip,
 }: IntegrationFilesPanelProps) {
   const files = useMemo(() => generateIntegrationFiles(config), [config]);
-  const [selectedPath, setSelectedPath] = useState<string>(files[2]?.path || files[0].path);
+  const [selectedPath, setSelectedPath] = useState<string>(files[4]?.path || files[0].path);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [newAccountInput, setNewAccountInput] = useState('');
+  const [accountError, setAccountError] = useState<string | null>(null);
 
   const selectedFile = files.find((f) => f.path === selectedPath) || files[0];
-  const rrValidation = validateRrNumber(config.rrNumber);
+  const accountIds = resolveAccountIds(config);
+
+  const handleAddAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateRrNumber(newAccountInput);
+    if (!check.valid) {
+      setAccountError(check.error || 'Invalid BWSSB RR Number');
+      return;
+    }
+    if (accountIds.includes(check.normalized)) {
+      setAccountError(`Account ${check.normalized} is already in your preview list.`);
+      return;
+    }
+    setAccountError(null);
+    onChangeConfig({
+      ...config,
+      accountIds: [...accountIds, check.normalized],
+    });
+    setNewAccountInput('');
+  };
+
+  const handleRemoveAccount = (rrToRemove: string) => {
+    if (accountIds.length <= 1) {
+      setAccountError('Keep at least one Account ID for YAML & entity previews.');
+      return;
+    }
+    setAccountError(null);
+    const nextIds = accountIds.filter((id) => id !== rrToRemove);
+    onChangeConfig({
+      ...config,
+      rrNumber: nextIds[0],
+      accountIds: nextIds,
+    });
+  };
 
   const handleCopy = async () => {
     try {
@@ -36,16 +72,16 @@ export function IntegrationFilesPanel({
 
   return (
     <div className="space-y-6">
-      {/* Config parameters */}
-      <section className="border border-slate-200 bg-white p-5 rounded-lg">
-        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-4">
+      {/* Post-install multi-account settings */}
+      <section className="border border-slate-200 bg-white p-5 rounded-lg space-y-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Custom Component Defaults (custom_components/bwssb)
+              Post-Install Multi-Account Integration (custom_components/bwssb)
             </h2>
-            <p className="text-xs text-slate-500">
-              Values below are baked into <span className="font-mono">const.py</span> and{' '}
-              <span className="font-mono">README.md</span> before downloading your Home Assistant ZIP package.
+            <p className="text-xs text-slate-500 mt-1 max-w-3xl leading-relaxed">
+              No personal RR Numbers are hardcoded in the ZIP bundle. Install <span className="font-mono">custom_components/bwssb</span> first, then add one or multiple BWSSB Account IDs inside Home Assistant via{' '}
+              <strong>Settings → Devices &amp; Services → Add Integration</strong> (or click <strong>Configure</strong> later to add/remove accounts).
             </p>
           </div>
           <button
@@ -58,32 +94,10 @@ export function IntegrationFilesPanel({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label htmlFor="cfg-rr-number" className="block text-xs font-medium text-slate-700 mb-1">
-              Default RR Number
-            </label>
-            <input
-              id="cfg-rr-number"
-              type="text"
-              value={config.rrNumber}
-              onChange={(e) =>
-                onChangeConfig({ ...config, rrNumber: e.target.value.toUpperCase() })
-              }
-              className={`h-9 w-full rounded-md border px-3 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 ${
-                rrValidation.valid
-                  ? 'border-slate-300 focus:border-sky-600 focus:ring-sky-600/20'
-                  : 'border-red-400 focus:border-red-600 focus:ring-red-600/20'
-              }`}
-            />
-            {!rrValidation.valid && (
-              <p className="mt-1 text-[11px] text-red-600">{rrValidation.error}</p>
-            )}
-          </div>
-
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
             <label htmlFor="cfg-auth-mode" className="block text-xs font-medium text-slate-700 mb-1">
-              Default Auth / Fetch Mode
+              Default Connection Mode
             </label>
             <select
               id="cfg-auth-mode"
@@ -96,7 +110,7 @@ export function IntegrationFilesPanel({
               }
               className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
             >
-              <option value="owc_portal">OWC Portal (owc.bwssb.gov.in)</option>
+              <option value="owc_portal">OWC Consumer Portal (owc.bwssb.gov.in)</option>
               <option value="sajala_otp">Sajala Quick Pay (ASP.NET)</option>
               <option value="bbps_bridge">BBPS / Self-Hosted Bridge</option>
             </select>
@@ -104,7 +118,7 @@ export function IntegrationFilesPanel({
 
           <div>
             <label htmlFor="cfg-scan-interval" className="block text-xs font-medium text-slate-700 mb-1">
-              Poll Interval (Hours)
+              Default Poll Interval (Hours)
             </label>
             <input
               id="cfg-scan-interval"
@@ -124,7 +138,7 @@ export function IntegrationFilesPanel({
 
           <div>
             <label htmlFor="cfg-threshold" className="block text-xs font-medium text-slate-700 mb-1">
-              Usage Alert Threshold (kL)
+              Default Usage Alert Threshold (kL)
             </label>
             <input
               id="cfg-threshold"
@@ -140,6 +154,76 @@ export function IntegrationFilesPanel({
               }
               className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono text-xs text-slate-900 tabular-nums focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
             />
+          </div>
+        </div>
+
+        {/* Multi-account Add Integration Previewer */}
+        <div className="border-t border-slate-200 pt-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="space-y-1">
+              <h3 className="text-xs font-semibold text-slate-900">
+                Add Integration Account Preview ({accountIds.length}{' '}
+                {accountIds.length === 1 ? 'Account ID' : 'Account IDs'} → {accountIds.length} HA{' '}
+                {accountIds.length === 1 ? 'Device' : 'Devices'}, {accountIds.length * 10} Entities)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Test how comma-separated or separately added Account IDs map to Home Assistant devices, bill sensors, meter readings, and YAML cards.
+              </p>
+            </div>
+
+            <form onSubmit={handleAddAccount} className="flex items-center gap-2">
+              <label htmlFor="add-account-rr" className="sr-only">
+                Add BWSSB Account ID (RR Number)
+              </label>
+              <input
+                id="add-account-rr"
+                type="text"
+                value={newAccountInput}
+                onChange={(e) => {
+                  setNewAccountInput(e.target.value.toUpperCase());
+                  if (accountError) setAccountError(null);
+                }}
+                placeholder="Add RR e.g. S882104"
+                className="h-9 w-44 rounded-md border border-slate-300 px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+              />
+              <button
+                type="submit"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Account ID</span>
+              </button>
+            </form>
+          </div>
+
+          {accountError && (
+            <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+              {accountError}
+            </p>
+          )}
+
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {accountIds.map((rr) => (
+              <div
+                key={rr}
+                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono font-semibold text-slate-900">BWSSB {rr}</div>
+                  <div className="font-mono text-[11px] text-slate-500 truncate">
+                    sensor.{config.entityPrefix || 'bwssb'}_{rr.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_meter_reading
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveAccount(rr)}
+                  aria-label={`Remove account ${rr}`}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-slate-900 shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       </section>

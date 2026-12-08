@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { FileImage, Globe, Play, Upload } from 'lucide-react';
 import {
   SAMPLE_SAJALA_HTML,
-  validateRrNumber,
+  parseAccountIdsInput,
   type BwssbBillRecord,
   type ParsedHtmlBill,
 } from '../lib/bwssb';
@@ -32,10 +32,11 @@ export function PortalTestbedPanel({
   highUsageThresholdKl,
   onApplyRecord,
 }: PortalTestbedPanelProps) {
-  const [rrInput, setRrInput] = useState(defaultRrNumber);
+  const [rrInput, setRrInput] = useState(`${defaultRrNumber}, E448219`);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [isProbing, setIsProbing] = useState(false);
   const [probeEndpoints, setProbeEndpoints] = useState<ProbeEndpointResult[] | null>(null);
+  const [probedAccounts, setProbedAccounts] = useState<BwssbBillRecord[] | null>(null);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
 
   const [billImgFailed, setBillImgFailed] = useState(false);
@@ -114,9 +115,13 @@ export function PortalTestbedPanel({
 
   const handleProbe = async (e: React.FormEvent) => {
     e.preventDefault();
-    const check = validateRrNumber(rrInput);
-    if (!check.valid) {
-      setProbeError(check.error || 'Invalid RR Number');
+    const parsedIds = parseAccountIdsInput(rrInput);
+    if (!parsedIds.validIds.length || parsedIds.invalidIds.length) {
+      setProbeError(
+        parsedIds.invalidIds.length
+          ? `Invalid RR Number(s): ${parsedIds.invalidIds.join(', ')}`
+          : 'Enter one or more comma-separated BWSSB RR Numbers (e.g. N-353449, E448219).'
+      );
       return;
     }
 
@@ -126,13 +131,14 @@ export function PortalTestbedPanel({
       const resp = await fetch('/api/bwssb/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rrNumber: check.normalized }),
+        body: JSON.stringify({ rrNumbers: parsedIds.validIds }),
       });
       const data = await resp.json();
       if (!resp.ok) {
         setProbeError(data.error || 'Probe failed');
       } else {
         setProbeEndpoints(data.endpoints);
+        setProbedAccounts(Array.isArray(data.accounts) ? data.accounts : null);
         setCheckedAt(data.checkedAt);
       }
     } catch {
@@ -176,9 +182,9 @@ export function PortalTestbedPanel({
       {/* Paper Bill Photo Extractor + Live Fetch */}
       <section className="border border-slate-200 bg-white p-5 rounded-lg">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          <div className="lg:col-span-3">
-            <div className="overflow-hidden rounded-md border border-slate-200 bg-slate-100 aspect-[3/4] flex items-center justify-center">
-              {!billImgFailed ? (
+          {!billImgFailed && (
+            <div className="lg:col-span-3">
+              <div className="overflow-hidden rounded-md border border-slate-200 bg-slate-100 aspect-[3/4] flex items-center justify-center">
                 <img
                   src={previewSrc}
                   alt="Attached BWSSB thermal water bill for RR N-353449"
@@ -186,41 +192,38 @@ export function PortalTestbedPanel({
                   onError={() => setBillImgFailed(true)}
                   className="h-full w-full object-cover"
                 />
-              ) : (
-                <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-slate-500">
-                  <FileImage className="h-6 w-6 text-slate-400" />
-                  <span>Example BWSSB Bill</span>
-                </div>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="lg:col-span-9 space-y-4">
+          <div className={`${!billImgFailed ? 'lg:col-span-9' : 'lg:col-span-12'} space-y-4`}>
             <div>
               <h2 className="text-base font-semibold text-slate-900">
                 Paper Bill Extraction & Portal Fetch
               </h2>
               <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-                Extract RR Number, consumer details, meter readings in Litres, and billing charges from the attached BWSSB paper receipt (or upload your own bill photo), then probe official BWSSB endpoints for that account.
+                Upload a photo of a BWSSB paper receipt (JPEG, PNG, or WebP) to extract RR Number, consumer details, meter readings in Litres, and billing charges, then probe official BWSSB endpoints for that account.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={extractLoading}
-                onClick={() => {
-                  setPreviewSrc('/assets/aistudio/IMG_0753_8e3b78a0.jpeg');
-                  setBillImgFailed(false);
-                  runImageExtraction({ useExampleAttachment: true });
-                }}
-                className="inline-flex h-10 items-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <FileImage className="h-3.5 w-3.5" />
-                <span>
-                  {extractLoading ? 'Extracting & Fetching...' : 'Fetch Data from Example Bill'}
-                </span>
-              </button>
+              {!billImgFailed && previewSrc.startsWith('/assets/') && (
+                <button
+                  type="button"
+                  disabled={extractLoading}
+                  onClick={() => {
+                    setPreviewSrc('/assets/aistudio/IMG_0753_8e3b78a0.jpeg');
+                    setBillImgFailed(false);
+                    runImageExtraction({ useExampleAttachment: true });
+                  }}
+                  className="inline-flex h-10 items-center gap-2 rounded-md bg-sky-700 px-4 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <FileImage className="h-3.5 w-3.5" />
+                  <span>
+                    {extractLoading ? 'Extracting & Fetching...' : 'Fetch Data from Example Bill'}
+                  </span>
+                </button>
+              )}
 
               <input
                 ref={fileInputRef}
@@ -237,7 +240,7 @@ export function PortalTestbedPanel({
                 className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Upload className="h-3.5 w-3.5 text-slate-600" />
-                <span>Upload Bill Photo</span>
+                <span>{extractLoading ? 'Extracting & Fetching...' : 'Upload Bill Photo'}</span>
               </button>
             </div>
 
@@ -314,16 +317,16 @@ export function PortalTestbedPanel({
         </div>
 
         <form onSubmit={handleProbe} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="flex-1 max-w-xs">
+          <div className="flex-1 max-w-md">
             <label htmlFor="probe-rr-input" className="block text-xs font-medium text-slate-700 mb-1">
-              BWSSB RR Number
+              BWSSB Account ID / RR Number(s)
             </label>
             <input
               id="probe-rr-input"
               type="text"
               value={rrInput}
               onChange={(e) => setRrInput(e.target.value)}
-              placeholder="e.g. N-353449"
+              placeholder="e.g. N-353449, E448219"
               className="h-10 w-full rounded-md border border-slate-300 px-3 font-mono text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
             />
           </div>
@@ -345,47 +348,85 @@ export function PortalTestbedPanel({
         )}
 
         {probeEndpoints && (
-          <div className="mt-5 overflow-x-auto border-t border-slate-200 pt-4">
-            <div className="mb-2 text-[11px] text-slate-500 font-mono">
-              Checked at {checkedAt}
-            </div>
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-2 font-medium">Portal Endpoint</th>
-                  <th className="py-2 font-medium">Status</th>
-                  <th className="py-2 font-medium text-right">Latency</th>
-                  <th className="py-2 pl-4 font-medium">Diagnostic Detail</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {probeEndpoints.map((ep) => (
-                  <tr key={ep.id} className="h-10">
-                    <td className="py-2 font-medium text-slate-900">
-                      <div>{ep.label}</div>
-                      <div className="font-mono text-[11px] text-slate-500">{ep.url}</div>
-                    </td>
-                    <td className="py-2 whitespace-nowrap">
-                      <span
-                        className={`font-medium ${
-                          ep.reachable ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {ep.reachable
-                          ? `HTTP ${ep.httpStatus}`
-                          : ep.httpStatus
-                          ? `HTTP ${ep.httpStatus}`
-                          : 'Blocked / Timeout'}
-                      </span>
-                    </td>
-                    <td className="py-2 text-right font-mono text-slate-700 tabular-nums">
-                      {ep.latencyMs} ms
-                    </td>
-                    <td className="py-2 pl-4 text-slate-600">{ep.note}</td>
+          <div className="mt-5 overflow-x-auto border-t border-slate-200 pt-4 space-y-5">
+            <div>
+              <div className="mb-2 text-[11px] text-slate-500 font-mono">
+                Checked at {checkedAt}
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="py-2 font-medium">Portal Endpoint</th>
+                    <th className="py-2 font-medium">Status</th>
+                    <th className="py-2 font-medium text-right">Latency</th>
+                    <th className="py-2 pl-4 font-medium">Diagnostic Detail</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {probeEndpoints.map((ep) => (
+                    <tr key={ep.id} className="h-10">
+                      <td className="py-2 font-medium text-slate-900">
+                        <div>{ep.label}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{ep.url}</div>
+                      </td>
+                      <td className="py-2 whitespace-nowrap">
+                        <span
+                          className={`font-medium ${
+                            ep.reachable ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {ep.reachable
+                            ? `HTTP ${ep.httpStatus}`
+                            : ep.httpStatus
+                            ? `HTTP ${ep.httpStatus}`
+                            : 'Blocked / Timeout'}
+                        </span>
+                      </td>
+                      <td className="py-2 text-right font-mono text-slate-700 tabular-nums">
+                        {ep.latencyMs} ms
+                      </td>
+                      <td className="py-2 pl-4 text-slate-600">{ep.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {probedAccounts && probedAccounts.length > 0 && (
+              <div className="border-t border-slate-200 pt-4">
+                <h3 className="text-xs font-semibold text-slate-900 mb-2">
+                  Water Bill &amp; Meter Reading Schema Mapped ({probedAccounts.length}{' '}
+                  {probedAccounts.length === 1 ? 'Account' : 'Accounts'})
+                </h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {probedAccounts.map((acc) => (
+                    <div
+                      key={acc.rrNumber}
+                      className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono font-semibold text-slate-900">
+                          {acc.rrNumber} · {acc.consumerName}
+                        </div>
+                        <div className="text-slate-600 font-mono text-[11px] tabular-nums mt-0.5">
+                          Meter: {acc.previousReadingM3} → {acc.currentReadingM3} m³ ({acc.consumptionKl} kL)
+                        </div>
+                        <div className="text-slate-600 font-mono text-[11px] tabular-nums">
+                          Bill: ₹{acc.totalBillAmount.toFixed(2)} · Due {acc.dueDate} ({acc.status})
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onApplyRecord(acc)}
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
