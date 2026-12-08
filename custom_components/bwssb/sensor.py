@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfVolume
+from homeassistant.const import EntityCategory, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -78,7 +78,7 @@ SENSORS: tuple[BwssbSensorDescription, ...] = (
         device_class=SensorDeviceClass.WATER,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        icon="mdi:water-meter",
+        icon="mdi:counter",
         value_fn=lambda d: d.current_reading_m3,
         attr_fn=lambda d: {
             "rr_number": d.rr_number,
@@ -149,12 +149,62 @@ async def async_setup_entry(
 ) -> None:
     """Set up BWSSB sensor entities for every configured Account ID."""
     coordinator: BwssbDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [
+    entities: list[SensorEntity] = [
         BwssbSensorEntity(coordinator, rr_number, desc)
         for rr_number in coordinator.rr_numbers
         for desc in SENSORS
     ]
+    for rr_number in coordinator.rr_numbers:
+        entities.append(BwssbSyncStatusSensor(coordinator, rr_number))
     async_add_entities(entities)
+
+
+class BwssbSyncStatusSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEntity):
+    """Diagnostic sensor showing exact BWSSB Quick Pay / Relay / Import status for an Account ID."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "sync_status"
+    _attr_name = "Sync Status"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cloud-sync-outline"
+    _attr_attribution = ATTRIBUTION
+
+    def __init__(self, coordinator: BwssbDataUpdateCoordinator, rr_number: str) -> None:
+        super().__init__(coordinator)
+        self._rr_number = rr_number
+        self._attr_unique_id = f"{rr_number}_sync_status"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, rr_number)},
+            name=f"BWSSB {rr_number}",
+            manufacturer="BWSSB Bengaluru",
+            model="Municipal Water Meter",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def native_value(self) -> str:
+        err = self.coordinator.last_sync_error
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        if err:
+            if "otp" in err.lower() or "captcha" in err.lower():
+                return "OTP / CAPTCHA required by Quick Pay"
+            return err[:250]
+        if bill:
+            return f"Synced ({bill.raw_source})"
+        return "Awaiting first sync"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        return {
+            "rr_number": self._rr_number,
+            "last_sync_error": self.coordinator.last_sync_error,
+            "data_source": bill.raw_source if bill else None,
+            "hint": (
+                "If Quick Pay requests mobile/email OTP, call service bwssb.import_bill "
+                "or configure an authenticated Relay URL under Integration Options."
+            ),
+        }
 
 
 class BwssbSensorEntity(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEntity):

@@ -92,7 +92,7 @@
         message: |
           • N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} due {{ states('sensor.bwssb_n_353449_due_date') }} | Meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³
         data:
-          notification_icon: mdi:water-meter
+          notification_icon: mdi:counter
 
 - id: bwssb_daily_portal_sync
   alias: "BWSSB Morning Portal Refresh"

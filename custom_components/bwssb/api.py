@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from html.parser import HTMLParser
 import logging
 import re
 import ssl
 from typing import Any
+from urllib.parse import urljoin
 
 import aiohttp
 
@@ -100,6 +101,46 @@ def _parse_date(value: str | None) -> date | None:
     return None
 
 
+def bill_to_dict(bill: BwssbBillData) -> dict[str, Any]:
+    """Serialize BwssbBillData into JSON-safe dict for HA Store persistence."""
+    payload = asdict(bill)
+    for key in ("bill_date", "due_date", "last_payment_date"):
+        val = payload.get(key)
+        if isinstance(val, date):
+            payload[key] = val.isoformat()
+    return payload
+
+
+def bill_from_dict(raw: dict[str, Any]) -> BwssbBillData:
+    """Deserialize persisted dict back into BwssbBillData."""
+    return BwssbBillData(
+        rr_number=str(raw.get("rr_number", "")),
+        consumer_name=str(raw.get("consumer_name", "")),
+        consumer_number=raw.get("consumer_number"),
+        sub_division=raw.get("sub_division"),
+        bill_number=str(raw.get("bill_number", "")),
+        bill_date=_parse_date(raw.get("bill_date")),
+        due_date=_parse_date(raw.get("due_date")),
+        previous_reading_m3=float(raw.get("previous_reading_m3", 0.0)),
+        current_reading_m3=float(raw.get("current_reading_m3", 0.0)),
+        consumption_kl=float(raw.get("consumption_kl", 0.0)),
+        consumption_litres=float(raw.get("consumption_litres", 0.0)),
+        water_charges=float(raw.get("water_charges", 0.0)),
+        sanitary_charges=float(raw.get("sanitary_charges", 0.0)),
+        borewell_charges=float(raw.get("borewell_charges", 0.0)),
+        meter_charges=float(raw.get("meter_charges", 50.0)),
+        arrears=float(raw.get("arrears", 0.0)),
+        total_bill_amount=float(raw.get("total_bill_amount", 0.0)),
+        amount_after_due_date=raw.get("amount_after_due_date"),
+        last_payment_amount=float(raw.get("last_payment_amount", 0.0)),
+        last_payment_date=_parse_date(raw.get("last_payment_date")),
+        device_number=raw.get("device_number"),
+        status=str(raw.get("status", "Due")),
+        tariff_category=str(raw.get("tariff_category", "Domestic")),
+        raw_source=str(raw.get("raw_source", "cache")),
+    )
+
+
 class _BwssbHtmlExtractor(HTMLParser):
     """Dependency-free HTML parser for BWSSB ASP.NET Quick Pay pages and tables."""
 
@@ -109,6 +150,7 @@ class _BwssbHtmlExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title: str = ""
+        self.form_action: str | None = None
         self.hidden_inputs: dict[str, str] = {}
         self.inputs: list[dict[str, str]] = []
         self.postback_href: str | None = None
@@ -129,6 +171,10 @@ class _BwssbHtmlExtractor(HTMLParser):
         if t == "title":
             self._in_title = True
             self._title_buf = []
+        elif t == "form" and self.form_action is None:
+            action = attr_map.get("action", "").strip()
+            if action:
+                self.form_action = action
         elif t == "tr":
             self._in_tr = True
             self._tr_cells = []
@@ -381,12 +427,18 @@ class BwssbApiClient:
         last_err: Exception | None = None
         get_timeout = aiohttp.ClientTimeout(total=15)
         post_timeout = aiohttp.ClientTimeout(total=20)
+        rr_candidates = [rr_number]
+        if "-" in rr_number:
+            rr_candidates.append(rr_number.replace("-", ""))
+
         for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
             ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
+            resolved_url = target_url
             try:
                 async with self._session.get(
-                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout
+                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout, allow_redirects=True
                 ) as resp:
+                    resolved_url = str(resp.url)
                     if resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
                         continue
@@ -394,7 +446,7 @@ class BwssbApiClient:
             except aiohttp.ClientConnectorCertificateError as err:
                 last_err = BwssbApiError(
                     f"SSL certificate verification failed for {target_url} ({err}). "
-                    "Uncheck 'Verify SSL certificate' to retry."
+                    "Uncheck 'Verify SSL certificate' in Configure to retry."
                 )
                 continue
             except (aiohttp.ClientError, TimeoutError) as err:
@@ -409,11 +461,11 @@ class BwssbApiClient:
             form_parser = _BwssbHtmlExtractor()
             form_parser.feed(landing_html)
             form_parser.close()
-            payload: dict[str, str] = dict(form_parser.hidden_inputs)
+            base_payload: dict[str, str] = dict(form_parser.hidden_inputs)
 
-            if "__VIEWSTATE" not in payload:
+            if "__VIEWSTATE" not in base_payload:
                 last_err = BwssbApiError(
-                    f"{target_url} did not return ASP.NET __VIEWSTATE (page title: "
+                    f"{resolved_url} did not return ASP.NET __VIEWSTATE (page title: "
                     f"{form_parser.title or 'unknown'})"
                 )
                 continue
@@ -436,55 +488,68 @@ class BwssbApiClient:
                     submit_val = btn["value"] or "Submit"
                     break
 
-            payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
-            if submit_field:
-                payload[submit_field] = submit_val
-            else:
-                href = form_parser.postback_href or ""
-                m = re.search(r"__doPostBack\(([^,)]+)", href)
-                if m:
-                    payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
-                    payload.setdefault("__EVENTARGUMENT", "")
-                else:
-                    payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
-
+            post_url = urljoin(resolved_url, form_parser.form_action) if form_parser.form_action else resolved_url
             post_headers = {
                 **headers,
-                "Referer": target_url,
-                "Origin": "https://bwsajala.karnataka.gov.in" if target_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
+                "Referer": resolved_url,
+                "Origin": "https://bwsajala.karnataka.gov.in" if post_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
             }
-            try:
-                async with self._session.post(
-                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=post_timeout
-                ) as post_resp:
-                    if post_resp.status >= 400:
-                        last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
-                        continue
-                    result_html = await post_resp.text()
-            except (aiohttp.ClientError, TimeoutError) as err:
-                last_err = BwssbApiError(f"Sajala POST lookup failed on {target_url}: {err}")
-                continue
 
-            lower = result_html.lower()
-            if (
-                any(
-                    kw in lower
-                    for kw in (
-                        "enter otp",
-                        "verify otp",
-                        "send otp",
-                        "get otp",
-                        "generate otp",
-                        "one time password",
+            for candidate_rr in rr_candidates:
+                payload = dict(base_payload)
+                payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = candidate_rr
+                if submit_field:
+                    payload[submit_field] = submit_val
+                else:
+                    href = form_parser.postback_href or ""
+                    m = re.search(r"__doPostBack\(([^,)]+)", href)
+                    if m:
+                        payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
+                        payload.setdefault("__EVENTARGUMENT", "")
+                    else:
+                        payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
+
+                try:
+                    async with self._session.post(
+                        post_url,
+                        data=payload,
+                        headers=post_headers,
+                        ssl=ssl_arg if post_url.startswith("https://") else None,
+                        timeout=post_timeout,
+                        allow_redirects=True,
+                    ) as post_resp:
+                        if post_resp.status >= 400:
+                            last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
+                            continue
+                        result_html = await post_resp.text()
+                except (aiohttp.ClientError, TimeoutError) as err:
+                    last_err = BwssbApiError(f"Sajala POST lookup failed on {post_url}: {err}")
+                    continue
+
+                lower = result_html.lower()
+                if (
+                    any(
+                        kw in lower
+                        for kw in (
+                            "enter otp",
+                            "verify otp",
+                            "send otp",
+                            "get otp",
+                            "generate otp",
+                            "one time password",
+                            "otp has been sent",
+                        )
                     )
-                )
-                and "lblbillamount" not in lower
-            ):
-                raise BwssbOtpError(
-                    "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
-                )
+                    and "lblbillamount" not in lower
+                ):
+                    raise BwssbOtpError(
+                        "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
+                    )
 
-            return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+                try:
+                    return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+                except BwssbApiError as parse_err:
+                    last_err = parse_err
 
         raise last_err or BwssbApiError("Unable to reach BWSSB Sajala Quick Pay")
 

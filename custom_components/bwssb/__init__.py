@@ -18,6 +18,7 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BWSSB Water Billing & Meter sensors from a config entry."""
     coordinator = BwssbDataUpdateCoordinator(hass, entry)
+    await coordinator.async_load_cache()
     if coordinator.allow_offline_setup:
         await coordinator.async_refresh()
     else:
@@ -80,6 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 updated = dict(coord.data or {})
                 updated[target_rr] = bill
                 coord.last_sync_error = None
+                await coord.async_save_data(updated)
                 coord.async_set_updated_data(updated)
 
     if not hass.services.has_service(DOMAIN, "refresh_bill"):

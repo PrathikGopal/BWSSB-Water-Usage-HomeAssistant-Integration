@@ -3,7 +3,7 @@ title: BWSSB Water & Billing (N-353449)
 views:
   - title: Water Overview
     path: bwssb-water
-    icon: mdi:water-meter
+    icon: mdi:counter
     cards:
       - type: horizontal-stack
         cards:
@@ -32,7 +32,7 @@ views:
 
       - type: entities
         title: BWSSB Account · N-353449
-        icon: mdi:water-meter
+        icon: mdi:counter
         show_header_toggle: false
         entities:
           - entity: sensor.bwssb_n_353449_current_bill
@@ -46,7 +46,7 @@ views:
             icon: mdi:water
           - entity: sensor.bwssb_n_353449_meter_reading
             name: Cumulative Meter Reading (m³)
-            icon: mdi:water-meter
+            icon: mdi:counter
           - entity: sensor.bwssb_n_353449_water_charges
             name: Water Charges
             icon: mdi:water-pump

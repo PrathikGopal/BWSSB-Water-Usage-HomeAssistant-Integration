@@ -58,7 +58,8 @@
       "water_charges": { "name": "Water Charges" },
       "sanitary_charges": { "name": "Sanitary Charges" },
       "arrears": { "name": "Arrears" },
-      "last_payment": { "name": "Last Payment" }
+      "last_payment": { "name": "Last Payment" },
+      "sync_status": { "name": "Sync Status" }
     },
     "binary_sensor": {
       "bill_overdue": { "name": "Bill Overdue" },

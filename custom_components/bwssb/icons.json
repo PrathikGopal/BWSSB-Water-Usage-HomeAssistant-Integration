@@ -8,7 +8,7 @@
         "default": "mdi:water"
       },
       "meter_reading": {
-        "default": "mdi:water-meter"
+        "default": "mdi:counter"
       },
       "due_date": {
         "default": "mdi:calendar-clock"
@@ -24,6 +24,9 @@
       },
       "last_payment": {
         "default": "mdi:check-decagram-outline"
+      },
+      "sync_status": {
+        "default": "mdi:cloud-sync-outline"
       }
     },
     "binary_sensor": {
@@ -46,6 +49,9 @@
   "services": {
     "refresh_bill": {
       "service": "mdi:water-sync"
+    },
+    "import_bill": {
+      "service": "mdi:receipt-text-plus-outline"
     }
   }
 }

@@ -54,7 +54,7 @@ When you install `custom_components/bwssb` in Home Assistant, icons are loaded a
 | `custom_components/bwssb/brand/dark_icon.png` & `dark_icon@2x.png` | Dark-theme integration icon variants served locally via `/api/brands/integration/bwssb/dark_icon.png` |
 | `custom_components/bwssb/brand/logo.png`, `logo@2x.png`, `dark_logo.png`, `dark_logo@2x.png` | Integration details artwork for Light and Dark modes |
 | `custom_components/bwssb/brand/icon.svg` | Scalable SVG vector icon source |
-| `custom_components/bwssb/icons.json` | Maps every `translation_key` to MDI icons (`mdi:water-meter`, `mdi:receipt-text-outline`, `mdi:water-sync`) and swaps binary alerts when `on` (`mdi:pipe-leak`, `mdi:receipt-text-remove`) |
+| `custom_components/bwssb/icons.json` | Maps every `translation_key` to MDI icons (`mdi:counter`, `mdi:receipt-text-outline`, `mdi:water-sync`) and swaps binary alerts when `on` (`mdi:pipe-leak`, `mdi:receipt-text-remove`) |
 
 > **One-time restart note:** Home Assistant Core only needs **one** restart when first adding (or upgrading) `custom_components/bwssb` files on disk so it discovers the integration and brand icons. Because this integration uses zero external `pip` dependencies, **everything post-install** — adding RR Numbers, editing accounts under **Configure**, clicking **⋮ → Reload**, refreshing bills, or calling `bwssb.import_bill` — applies **live without restarting Home Assistant**.
 
@@ -99,12 +99,13 @@ Each configured Account ID (for example, `N-353449` with entity prefix `bwssb`) 
 | :--- | :--- | :--- | :--- | :--- |
 | `sensor.bwssb_n_353449_current_bill` | Current Bill | `350.00 INR` | `monetary` / `total` | `mdi:receipt-text-outline` |
 | `sensor.bwssb_n_353449_water_consumption` | Water Consumption | `17000 L` | `water` / `measurement` | `mdi:water` |
-| `sensor.bwssb_n_353449_meter_reading` | Meter Reading | `2057.00 m³` | `water` / `total_increasing` | `mdi:water-meter` |
+| `sensor.bwssb_n_353449_meter_reading` | Meter Reading | `2057.00 m³` | `water` / `total_increasing` | `mdi:counter` |
 | `sensor.bwssb_n_353449_due_date` | Due Date | `2026-11-25` | `date` | `mdi:calendar-clock` |
 | `sensor.bwssb_n_353449_water_charges` | Water Charges | `200.00 INR` | `monetary` | `mdi:water-pump` |
 | `sensor.bwssb_n_353449_sanitary_charges` | Sanitary Charges | `100.00 INR` | `monetary` | `mdi:pipe` |
 | `sensor.bwssb_n_353449_arrears` | Arrears | `0.00 INR` | `monetary` | `mdi:alert-circle-outline` |
 | `sensor.bwssb_n_353449_last_payment` | Last Payment | `501.00 INR` | `monetary` | `mdi:check-decagram-outline` |
+| `sensor.bwssb_n_353449_sync_status` | Sync Status (Diagnostic) | `Synced (sajala_quickpay)` / reason | — | `mdi:cloud-sync-outline` |
 | `binary_sensor.bwssb_n_353449_bill_overdue` | Bill Overdue | `off` / `on` | `problem` | `mdi:calendar-check-outline` → `mdi:receipt-text-remove` |
 | `binary_sensor.bwssb_n_353449_high_usage_alert` | High Usage Alert | `off` / `on` | `problem` | `mdi:water-check-outline` → `mdi:pipe-leak` |
 
@@ -265,7 +266,7 @@ Triggers immediately across all configured accounts when monthly consumption exc
           • N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} due {{ states('sensor.bwssb_n_353449_due_date') }} | Meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³
           • E448219: ₹{{ states('sensor.bwssb_e448219_current_bill') }} due {{ states('sensor.bwssb_e448219_due_date') }} | Meter {{ states('sensor.bwssb_e448219_meter_reading') }} m³
         data:
-          notification_icon: mdi:water-meter
+          notification_icon: mdi:counter
 
 - id: bwssb_daily_portal_sync
   alias: "BWSSB Morning Portal Refresh"

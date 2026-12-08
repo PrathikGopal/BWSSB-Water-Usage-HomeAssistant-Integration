@@ -9,9 +9,17 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import BwssbApiClient, BwssbApiError, BwssbAuthError, BwssbBillData
+from .api import (
+    BwssbApiClient,
+    BwssbApiError,
+    BwssbAuthError,
+    BwssbBillData,
+    bill_from_dict,
+    bill_to_dict,
+)
 from .const import (
     CONF_ALLOW_OFFLINE_SETUP,
     CONF_AUTH_MODE,
@@ -29,6 +37,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+STORAGE_VERSION = 1
 
 
 def _extract_rr_numbers(entry: ConfigEntry) -> list[str]:
@@ -55,6 +64,9 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
                 CONF_ALLOW_OFFLINE_SETUP,
                 entry.data.get(CONF_ALLOW_OFFLINE_SETUP, True),
             )
+        )
+        self._store: Store[dict[str, dict[str, object]]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}"
         )
 
         scan_hours = entry.options.get(
@@ -90,13 +102,32 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             update_interval=timedelta(hours=int(scan_hours)),
         )
 
+    async def async_load_cache(self) -> None:
+        """Restore last fetched or imported bill snapshot from HA storage."""
+        stored = await self._store.async_load()
+        if isinstance(stored, dict) and stored:
+            restored: dict[str, BwssbBillData] = {}
+            for rr, payload in stored.items():
+                if isinstance(payload, dict):
+                    restored[rr.strip().upper()] = bill_from_dict(payload)
+            if restored:
+                self.async_set_updated_data(restored)
+
+    async def async_save_data(self, bills: dict[str, BwssbBillData]) -> None:
+        """Persist latest bill snapshot per RR Account ID across HA reloads/restarts."""
+        serialized = {rr: bill_to_dict(bill) for rr, bill in bills.items()}
+        await self._store.async_save(serialized)
+
     async def _async_update_data(self) -> dict[str, BwssbBillData]:
         if not self.rr_numbers:
             raise UpdateFailed("No BWSSB Account IDs configured")
         try:
             fetched = await self.client.async_fetch_accounts(self.rr_numbers)
+            merged = dict(self.data or {})
+            merged.update(fetched)
             self.last_sync_error = None
-            return fetched
+            await self.async_save_data(merged)
+            return merged
         except BwssbAuthError as err:
             self.last_sync_error = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -104,7 +135,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             self.last_sync_error = str(err)
             if self.allow_offline_setup:
                 _LOGGER.warning(
-                    "BWSSB poll deferred (%s); preserving existing data for %s",
+                    "BWSSB poll deferred (%s); preserving cached data for %s",
                     err,
                     ", ".join(self.rr_numbers),
                 )

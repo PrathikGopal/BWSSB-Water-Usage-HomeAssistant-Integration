@@ -35,7 +35,7 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(manifest);
   const parsedManifest = JSON.parse(manifest.content);
   assert.equal(parsedManifest.domain, 'bwssb');
-  assert.equal(parsedManifest.version, '1.3.1');
+  assert.equal(parsedManifest.version, '1.3.2');
   assert.deepEqual(parsedManifest.requirements, []);
   assert.equal(parsedManifest.config_flow, true);
   assert.deepEqual(parsedManifest.codeowners, ['@PrathikGopal']);
@@ -62,12 +62,15 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(apiPy?.content.includes('aiohttp.ClientTimeout(total=15)'));
   assert.ok(apiPy?.content.includes('BwssbOtpError'));
   assert.ok(apiPy?.content.includes('HTMLParser'));
+  assert.ok(apiPy?.content.includes('form_action'));
+  assert.ok(apiPy?.content.includes('bill_to_dict'));
   assert.ok(!apiPy?.content.includes('from bs4 import'));
 
   const iconsFile = files.find((f) => f.path === 'custom_components/bwssb/icons.json');
   assert.ok(iconsFile);
   const parsedIcons = JSON.parse(iconsFile.content);
-  assert.equal(parsedIcons.entity.sensor.meter_reading.default, 'mdi:water-meter');
+  assert.equal(parsedIcons.entity.sensor.meter_reading.default, 'mdi:counter');
+  assert.equal(parsedIcons.entity.sensor.sync_status.default, 'mdi:cloud-sync-outline');
   assert.equal(parsedIcons.entity.binary_sensor.high_usage_alert.state.on, 'mdi:pipe-leak');
   assert.equal(parsedIcons.entity.binary_sensor.high_usage_alert.state.off, 'mdi:water-check-outline');
   assert.equal(parsedIcons.entity.binary_sensor.bill_overdue.state.off, 'mdi:calendar-check-outline');
@@ -86,13 +89,19 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(configFlowPy?.content.includes('async_fetch_accounts'));
   assert.ok(configFlowPy?.content.includes('BwssbOptionsFlowHandler'));
 
+  const coordinatorPy = files.find((f) => f.path === 'custom_components/bwssb/coordinator.py');
+  assert.ok(coordinatorPy?.content.includes('Store'));
+  assert.ok(coordinatorPy?.content.includes('async_load_cache'));
+
   const initPy = files.find((f) => f.path === 'custom_components/bwssb/__init__.py');
   assert.ok(initPy?.content.includes('import_bill'));
   assert.ok(initPy?.content.includes('async_remove'));
+  assert.ok(initPy?.content.includes('async_save_data'));
 
   const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
   assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
   assert.ok(sensorPy?.content.includes('translation_key="meter_reading"'));
+  assert.ok(sensorPy?.content.includes('BwssbSyncStatusSensor'));
   assert.ok(sensorPy?.content.includes('last_sync_error'));
 
   const automationsFile = files.find((f) => f.path === 'examples/automations.yaml');

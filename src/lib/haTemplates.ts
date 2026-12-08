@@ -47,7 +47,7 @@ export const HA_ENTITY_ICONS: HaEntityIconSpec[] = [
     domain: 'sensor',
     key: 'meter_reading',
     label: 'Meter Reading',
-    defaultIcon: 'mdi:water-meter',
+    defaultIcon: 'mdi:counter',
     purpose: 'Cumulative m³ counter for Energy Dashboard',
   },
   {
@@ -130,7 +130,7 @@ export function generateIconsJson(): string {
         "default": "mdi:water"
       },
       "meter_reading": {
-        "default": "mdi:water-meter"
+        "default": "mdi:counter"
       },
       "due_date": {
         "default": "mdi:calendar-clock"
@@ -146,6 +146,9 @@ export function generateIconsJson(): string {
       },
       "last_payment": {
         "default": "mdi:check-decagram-outline"
+      },
+      "sync_status": {
+        "default": "mdi:cloud-sync-outline"
       }
     },
     "binary_sensor": {
@@ -168,6 +171,9 @@ export function generateIconsJson(): string {
   "services": {
     "refresh_bill": {
       "service": "mdi:water-sync"
+    },
+    "import_bill": {
+      "service": "mdi:receipt-text-plus-outline"
     }
   }
 }
@@ -205,7 +211,7 @@ export function generateLovelaceYaml(opts: IntegrationConfigOptions): string {
 
       - type: entities
         title: BWSSB Account · ${rr}
-        icon: mdi:water-meter
+        icon: mdi:counter
         show_header_toggle: false
         entities:
           - entity: sensor.${prefix}_current_bill
@@ -219,7 +225,7 @@ export function generateLovelaceYaml(opts: IntegrationConfigOptions): string {
             icon: mdi:water
           - entity: sensor.${prefix}_meter_reading
             name: Cumulative Meter Reading (m³)
-            icon: mdi:water-meter
+            icon: mdi:counter
           - entity: sensor.${prefix}_water_charges
             name: Water Charges
             icon: mdi:water-pump
@@ -243,7 +249,7 @@ title: BWSSB Water & Billing (${accounts.join(', ')})
 views:
   - title: Water Overview
     path: bwssb-water
-    icon: mdi:water-meter
+    icon: mdi:counter
     cards:
       - type: horizontal-stack
         cards:
@@ -395,7 +401,7 @@ ${highUsageTriggers}
         message: |
           ${weeklyDigestLines}
         data:
-          notification_icon: mdi:water-meter
+          notification_icon: mdi:counter
 
 - id: bwssb_daily_portal_sync
   alias: "BWSSB Morning Portal Refresh"
@@ -509,7 +515,7 @@ When you add **BWSSB Water Billing & Usage** into Home Assistant, icons appear a
 | \`custom_components/bwssb/brand/dark_icon.png\` & \`dark_icon@2x.png\` | Dark-theme integration icon variants served locally via \`/api/brands/integration/bwssb/dark_icon.png\` |
 | \`custom_components/bwssb/brand/logo.png\` & \`dark_logo.png\` | Integration details page brand artwork (\`@2x\` HiDPI variants also included) |
 | \`custom_components/bwssb/brand/icon.svg\` | Scalable vector source artwork |
-| \`custom_components/bwssb/icons.json\` | Entity & service MDI icon mappings (\`mdi:water-meter\`, \`mdi:receipt-text-outline\`, \`mdi:water-sync\`) plus active alert icons (\`mdi:pipe-leak\`, \`mdi:receipt-text-remove\`) |
+| \`custom_components/bwssb/icons.json\` | Entity & service MDI icon mappings (\`mdi:counter\`, \`mdi:receipt-text-outline\`, \`mdi:water-sync\`) plus active alert icons (\`mdi:pipe-leak\`, \`mdi:receipt-text-remove\`) |
 
 > **One-time restart note:** Home Assistant Core only needs a restart once when first adding (or upgrading) \`custom_components/bwssb\` files on disk so it can discover the integration and brand icons. **All post-install actions** — adding RR Numbers, editing accounts under **Configure**, clicking **⋮ → Reload**, refreshing bills, or calling \`bwssb.import_bill\` — apply **live without restarting Home Assistant**.
 
@@ -553,7 +559,7 @@ Each configured Account ID (e.g. \`${primaryRr}\`) registers a Device (**\`BWSSB
 | :--- | :--- | :--- | :--- | :--- |
 | \`sensor.${basePrefix}_${primarySlug}_current_bill\` | Current Bill | \`350.00 INR\` | \`monetary\` / \`total\` | \`mdi:receipt-text-outline\` |
 | \`sensor.${basePrefix}_${primarySlug}_water_consumption\` | Water Consumption | \`17000 L\` | \`water\` / \`measurement\` | \`mdi:water\` |
-| \`sensor.${basePrefix}_${primarySlug}_meter_reading\` | Meter Reading | \`2057.00 m³\` | \`water\` / \`total_increasing\` | \`mdi:water-meter\` |
+| \`sensor.${basePrefix}_${primarySlug}_meter_reading\` | Meter Reading | \`2057.00 m³\` | \`water\` / \`total_increasing\` | \`mdi:counter\` |
 | \`sensor.${basePrefix}_${primarySlug}_due_date\` | Due Date | \`2026-11-25\` | \`date\` | \`mdi:calendar-clock\` |
 | \`sensor.${basePrefix}_${primarySlug}_water_charges\` | Water Charges | \`200.00 INR\` | \`monetary\` | \`mdi:water-pump\` |
 | \`sensor.${basePrefix}_${primarySlug}_sanitary_charges\` | Sanitary Charges | \`100.00 INR\` | \`monetary\` | \`mdi:pipe\` |
@@ -714,7 +720,7 @@ action:
         • ${primaryRr}: ₹{{ states('sensor.${basePrefix}_${primarySlug}_current_bill') }} due {{ states('sensor.${basePrefix}_${primarySlug}_due_date') }} | Meter {{ states('sensor.${basePrefix}_${primarySlug}_meter_reading') }} m³
         • ${secondaryRr}: ₹{{ states('sensor.${basePrefix}_${secondarySlug}_current_bill') }} due {{ states('sensor.${basePrefix}_${secondarySlug}_due_date') }} | Meter {{ states('sensor.${basePrefix}_${secondarySlug}_meter_reading') }} m³
       data:
-        notification_icon: mdi:water-meter
+        notification_icon: mdi:counter
 \`\`\`
 
 ---
@@ -757,7 +763,7 @@ export function generateIntegrationFiles(opts: IntegrationConfigOptions): Integr
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
   "requirements": [],
-  "version": "1.3.1"
+  "version": "1.3.2"
 }
 `;
 
@@ -803,13 +809,14 @@ MIN_TIME_BETWEEN_UPDATES = timedelta(hours=DEFAULT_SCAN_INTERVAL_HOURS)
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from html.parser import HTMLParser
 import logging
 import re
 import ssl
 from typing import Any
+from urllib.parse import urljoin
 
 import aiohttp
 
@@ -901,6 +908,46 @@ def _parse_date(value: str | None) -> date | None:
     return None
 
 
+def bill_to_dict(bill: BwssbBillData) -> dict[str, Any]:
+    """Serialize BwssbBillData into JSON-safe dict for HA Store persistence."""
+    payload = asdict(bill)
+    for key in ("bill_date", "due_date", "last_payment_date"):
+        val = payload.get(key)
+        if isinstance(val, date):
+            payload[key] = val.isoformat()
+    return payload
+
+
+def bill_from_dict(raw: dict[str, Any]) -> BwssbBillData:
+    """Deserialize persisted dict back into BwssbBillData."""
+    return BwssbBillData(
+        rr_number=str(raw.get("rr_number", "")),
+        consumer_name=str(raw.get("consumer_name", "")),
+        consumer_number=raw.get("consumer_number"),
+        sub_division=raw.get("sub_division"),
+        bill_number=str(raw.get("bill_number", "")),
+        bill_date=_parse_date(raw.get("bill_date")),
+        due_date=_parse_date(raw.get("due_date")),
+        previous_reading_m3=float(raw.get("previous_reading_m3", 0.0)),
+        current_reading_m3=float(raw.get("current_reading_m3", 0.0)),
+        consumption_kl=float(raw.get("consumption_kl", 0.0)),
+        consumption_litres=float(raw.get("consumption_litres", 0.0)),
+        water_charges=float(raw.get("water_charges", 0.0)),
+        sanitary_charges=float(raw.get("sanitary_charges", 0.0)),
+        borewell_charges=float(raw.get("borewell_charges", 0.0)),
+        meter_charges=float(raw.get("meter_charges", 50.0)),
+        arrears=float(raw.get("arrears", 0.0)),
+        total_bill_amount=float(raw.get("total_bill_amount", 0.0)),
+        amount_after_due_date=raw.get("amount_after_due_date"),
+        last_payment_amount=float(raw.get("last_payment_amount", 0.0)),
+        last_payment_date=_parse_date(raw.get("last_payment_date")),
+        device_number=raw.get("device_number"),
+        status=str(raw.get("status", "Due")),
+        tariff_category=str(raw.get("tariff_category", "Domestic")),
+        raw_source=str(raw.get("raw_source", "cache")),
+    )
+
+
 class _BwssbHtmlExtractor(HTMLParser):
     """Dependency-free HTML parser for BWSSB ASP.NET Quick Pay pages and tables."""
 
@@ -910,6 +957,7 @@ class _BwssbHtmlExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title: str = ""
+        self.form_action: str | None = None
         self.hidden_inputs: dict[str, str] = {}
         self.inputs: list[dict[str, str]] = []
         self.postback_href: str | None = None
@@ -930,6 +978,10 @@ class _BwssbHtmlExtractor(HTMLParser):
         if t == "title":
             self._in_title = True
             self._title_buf = []
+        elif t == "form" and self.form_action is None:
+            action = attr_map.get("action", "").strip()
+            if action:
+                self.form_action = action
         elif t == "tr":
             self._in_tr = True
             self._tr_cells = []
@@ -1182,12 +1234,18 @@ class BwssbApiClient:
         last_err: Exception | None = None
         get_timeout = aiohttp.ClientTimeout(total=15)
         post_timeout = aiohttp.ClientTimeout(total=20)
+        rr_candidates = [rr_number]
+        if "-" in rr_number:
+            rr_candidates.append(rr_number.replace("-", ""))
+
         for target_url in (SAJALA_QUICKPAY_URL, SAJALA_QUICKPAY_HTTP_URL):
             ssl_arg: Any = self._ssl_ctx if target_url.startswith("https://") else None
+            resolved_url = target_url
             try:
                 async with self._session.get(
-                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout
+                    target_url, headers=headers, ssl=ssl_arg, timeout=get_timeout, allow_redirects=True
                 ) as resp:
+                    resolved_url = str(resp.url)
                     if resp.status >= 400:
                         last_err = BwssbApiError(f"Sajala portal returned HTTP {resp.status}")
                         continue
@@ -1195,7 +1253,7 @@ class BwssbApiClient:
             except aiohttp.ClientConnectorCertificateError as err:
                 last_err = BwssbApiError(
                     f"SSL certificate verification failed for {target_url} ({err}). "
-                    "Uncheck 'Verify SSL certificate' to retry."
+                    "Uncheck 'Verify SSL certificate' in Configure to retry."
                 )
                 continue
             except (aiohttp.ClientError, TimeoutError) as err:
@@ -1210,11 +1268,11 @@ class BwssbApiClient:
             form_parser = _BwssbHtmlExtractor()
             form_parser.feed(landing_html)
             form_parser.close()
-            payload: dict[str, str] = dict(form_parser.hidden_inputs)
+            base_payload: dict[str, str] = dict(form_parser.hidden_inputs)
 
-            if "__VIEWSTATE" not in payload:
+            if "__VIEWSTATE" not in base_payload:
                 last_err = BwssbApiError(
-                    f"{target_url} did not return ASP.NET __VIEWSTATE (page title: "
+                    f"{resolved_url} did not return ASP.NET __VIEWSTATE (page title: "
                     f"{form_parser.title or 'unknown'})"
                 )
                 continue
@@ -1237,55 +1295,68 @@ class BwssbApiClient:
                     submit_val = btn["value"] or "Submit"
                     break
 
-            payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = rr_number
-            if submit_field:
-                payload[submit_field] = submit_val
-            else:
-                href = form_parser.postback_href or ""
-                m = re.search(r"__doPostBack\\(([^,)]+)", href)
-                if m:
-                    payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
-                    payload.setdefault("__EVENTARGUMENT", "")
-                else:
-                    payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
-
+            post_url = urljoin(resolved_url, form_parser.form_action) if form_parser.form_action else resolved_url
             post_headers = {
                 **headers,
-                "Referer": target_url,
-                "Origin": "https://bwsajala.karnataka.gov.in" if target_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
+                "Referer": resolved_url,
+                "Origin": "https://bwsajala.karnataka.gov.in" if post_url.startswith("https://") else "http://bwsajala.karnataka.gov.in",
             }
-            try:
-                async with self._session.post(
-                    target_url, data=payload, headers=post_headers, ssl=ssl_arg, timeout=post_timeout
-                ) as post_resp:
-                    if post_resp.status >= 400:
-                        last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
-                        continue
-                    result_html = await post_resp.text()
-            except (aiohttp.ClientError, TimeoutError) as err:
-                last_err = BwssbApiError(f"Sajala POST lookup failed on {target_url}: {err}")
-                continue
 
-            lower = result_html.lower()
-            if (
-                any(
-                    kw in lower
-                    for kw in (
-                        "enter otp",
-                        "verify otp",
-                        "send otp",
-                        "get otp",
-                        "generate otp",
-                        "one time password",
+            for candidate_rr in rr_candidates:
+                payload = dict(base_payload)
+                payload[rr_field or "ctl00$ContentPlaceHolder1$txtRRNo"] = candidate_rr
+                if submit_field:
+                    payload[submit_field] = submit_val
+                else:
+                    href = form_parser.postback_href or ""
+                    m = re.search(r"__doPostBack\\(([^,)]+)", href)
+                    if m:
+                        payload["__EVENTTARGET"] = m.group(1).strip().strip("'").strip('"')
+                        payload.setdefault("__EVENTARGUMENT", "")
+                    else:
+                        payload["ctl00$ContentPlaceHolder1$btnSubmit"] = submit_val
+
+                try:
+                    async with self._session.post(
+                        post_url,
+                        data=payload,
+                        headers=post_headers,
+                        ssl=ssl_arg if post_url.startswith("https://") else None,
+                        timeout=post_timeout,
+                        allow_redirects=True,
+                    ) as post_resp:
+                        if post_resp.status >= 400:
+                            last_err = BwssbApiError(f"Sajala lookup returned HTTP {post_resp.status}")
+                            continue
+                        result_html = await post_resp.text()
+                except (aiohttp.ClientError, TimeoutError) as err:
+                    last_err = BwssbApiError(f"Sajala POST lookup failed on {post_url}: {err}")
+                    continue
+
+                lower = result_html.lower()
+                if (
+                    any(
+                        kw in lower
+                        for kw in (
+                            "enter otp",
+                            "verify otp",
+                            "send otp",
+                            "get otp",
+                            "generate otp",
+                            "one time password",
+                            "otp has been sent",
+                        )
                     )
-                )
-                and "lblbillamount" not in lower
-            ):
-                raise BwssbOtpError(
-                    "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
-                )
+                    and "lblbillamount" not in lower
+                ):
+                    raise BwssbOtpError(
+                        "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
+                    )
 
-            return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+                try:
+                    return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+                except BwssbApiError as parse_err:
+                    last_err = parse_err
 
         raise last_err or BwssbApiError("Unable to reach BWSSB Sajala Quick Pay")
 
@@ -1361,9 +1432,17 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import BwssbApiClient, BwssbApiError, BwssbAuthError, BwssbBillData
+from .api import (
+    BwssbApiClient,
+    BwssbApiError,
+    BwssbAuthError,
+    BwssbBillData,
+    bill_from_dict,
+    bill_to_dict,
+)
 from .const import (
     CONF_ALLOW_OFFLINE_SETUP,
     CONF_AUTH_MODE,
@@ -1381,6 +1460,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+STORAGE_VERSION = 1
 
 
 def _extract_rr_numbers(entry: ConfigEntry) -> list[str]:
@@ -1407,6 +1487,9 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
                 CONF_ALLOW_OFFLINE_SETUP,
                 entry.data.get(CONF_ALLOW_OFFLINE_SETUP, True),
             )
+        )
+        self._store: Store[dict[str, dict[str, object]]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}"
         )
 
         scan_hours = entry.options.get(
@@ -1442,13 +1525,32 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             update_interval=timedelta(hours=int(scan_hours)),
         )
 
+    async def async_load_cache(self) -> None:
+        """Restore last fetched or imported bill snapshot from HA storage."""
+        stored = await self._store.async_load()
+        if isinstance(stored, dict) and stored:
+            restored: dict[str, BwssbBillData] = {}
+            for rr, payload in stored.items():
+                if isinstance(payload, dict):
+                    restored[rr.strip().upper()] = bill_from_dict(payload)
+            if restored:
+                self.async_set_updated_data(restored)
+
+    async def async_save_data(self, bills: dict[str, BwssbBillData]) -> None:
+        """Persist latest bill snapshot per RR Account ID across HA reloads/restarts."""
+        serialized = {rr: bill_to_dict(bill) for rr, bill in bills.items()}
+        await self._store.async_save(serialized)
+
     async def _async_update_data(self) -> dict[str, BwssbBillData]:
         if not self.rr_numbers:
             raise UpdateFailed("No BWSSB Account IDs configured")
         try:
             fetched = await self.client.async_fetch_accounts(self.rr_numbers)
+            merged = dict(self.data or {})
+            merged.update(fetched)
             self.last_sync_error = None
-            return fetched
+            await self.async_save_data(merged)
+            return merged
         except BwssbAuthError as err:
             self.last_sync_error = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -1456,7 +1558,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
             self.last_sync_error = str(err)
             if self.allow_offline_setup:
                 _LOGGER.warning(
-                    "BWSSB poll deferred (%s); preserving existing data for %s",
+                    "BWSSB poll deferred (%s); preserving cached data for %s",
                     err,
                     ", ".join(self.rr_numbers),
                 )
@@ -1484,6 +1586,7 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BWSSB Water Billing & Meter sensors from a config entry."""
     coordinator = BwssbDataUpdateCoordinator(hass, entry)
+    await coordinator.async_load_cache()
     if coordinator.allow_offline_setup:
         await coordinator.async_refresh()
     else:
@@ -1546,6 +1649,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 updated = dict(coord.data or {})
                 updated[target_rr] = bill
                 coord.last_sync_error = None
+                await coord.async_save_data(updated)
                 coord.async_set_updated_data(updated)
 
     if not hass.services.has_service(DOMAIN, "refresh_bill"):
@@ -1863,7 +1967,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfVolume
+from homeassistant.const import EntityCategory, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -1927,7 +2031,7 @@ SENSORS: tuple[BwssbSensorDescription, ...] = (
         device_class=SensorDeviceClass.WATER,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        icon="mdi:water-meter",
+        icon="mdi:counter",
         value_fn=lambda d: d.current_reading_m3,
         attr_fn=lambda d: {
             "rr_number": d.rr_number,
@@ -1998,12 +2102,62 @@ async def async_setup_entry(
 ) -> None:
     """Set up BWSSB sensor entities for every configured Account ID."""
     coordinator: BwssbDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [
+    entities: list[SensorEntity] = [
         BwssbSensorEntity(coordinator, rr_number, desc)
         for rr_number in coordinator.rr_numbers
         for desc in SENSORS
     ]
+    for rr_number in coordinator.rr_numbers:
+        entities.append(BwssbSyncStatusSensor(coordinator, rr_number))
     async_add_entities(entities)
+
+
+class BwssbSyncStatusSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEntity):
+    """Diagnostic sensor showing exact BWSSB Quick Pay / Relay / Import status for an Account ID."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "sync_status"
+    _attr_name = "Sync Status"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cloud-sync-outline"
+    _attr_attribution = ATTRIBUTION
+
+    def __init__(self, coordinator: BwssbDataUpdateCoordinator, rr_number: str) -> None:
+        super().__init__(coordinator)
+        self._rr_number = rr_number
+        self._attr_unique_id = f"{rr_number}_sync_status"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, rr_number)},
+            name=f"BWSSB {rr_number}",
+            manufacturer="BWSSB Bengaluru",
+            model="Municipal Water Meter",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def native_value(self) -> str:
+        err = self.coordinator.last_sync_error
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        if err:
+            if "otp" in err.lower() or "captcha" in err.lower():
+                return "OTP / CAPTCHA required by Quick Pay"
+            return err[:250]
+        if bill:
+            return f"Synced ({bill.raw_source})"
+        return "Awaiting first sync"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        return {
+            "rr_number": self._rr_number,
+            "last_sync_error": self.coordinator.last_sync_error,
+            "data_source": bill.raw_source if bill else None,
+            "hint": (
+                "If Quick Pay requests mobile/email OTP, call service bwssb.import_bill "
+                "or configure an authenticated Relay URL under Integration Options."
+            ),
+        }
 
 
 class BwssbSensorEntity(CoordinatorEntity[BwssbDataUpdateCoordinator], SensorEntity):
@@ -2232,7 +2386,8 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
       "water_charges": { "name": "Water Charges" },
       "sanitary_charges": { "name": "Sanitary Charges" },
       "arrears": { "name": "Arrears" },
-      "last_payment": { "name": "Last Payment" }
+      "last_payment": { "name": "Last Payment" },
+      "sync_status": { "name": "Sync Status" }
     },
     "binary_sensor": {
       "bill_overdue": { "name": "Bill Overdue" },
