@@ -5,6 +5,7 @@
 <h1 align="center">BWSSB Water Billing & Usage for Home Assistant</h1>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Status-Work%20In%20Progress-F59E0B.svg?style=flat-square" alt="Status: Work In Progress" />
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=flat-square" alt="HACS Custom" /></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2024.2%2B-41BDF5.svg?style=flat-square" alt="Home Assistant 2024.2+" />
   <img src="https://img.shields.io/badge/Local%20Brand%20Icons-2026.3%2B-0284C7.svg?style=flat-square" alt="Local Brand Icons" />
@@ -15,6 +16,10 @@
   Custom Home Assistant integration for <strong>Bangalore Water Supply and Sewerage Board (BWSSB)</strong>.<br/>
   Monitor water bills, cumulative meter readings (<code>m³</code>), monthly Litres/kL consumption, and overdue or leak alerts across <strong>multiple Account IDs (RR Numbers)</strong>.
 </p>
+
+> [!WARNING]
+> **Work in Progress — Not Ready for Production Use**
+> This integration is under active development and testing. Live automated fetching from BWSSB portals (Sajala Quick Pay / OWC) may encounter portal OTP, CAPTCHA, or HTML changes, so sensors can currently show `Unknown` unless synced via a BBPS relay, local webhook, or `bwssb.import_bill`. Entities, configuration flows, and sync behavior may change without notice.
 
 ---
 
