@@ -15,3 +15,4 @@ bwssb_send_bill_digest_now:
         title: "BWSSB Current Bills & Meter Readings"
         message: |
           N-353449: ₹{{ states('sensor.bwssb_n_353449_current_bill') }} ({{ states('sensor.bwssb_n_353449_water_consumption') }} L, meter {{ states('sensor.bwssb_n_353449_meter_reading') }} m³)
+          E448219: ₹{{ states('sensor.bwssb_e448219_current_bill') }} ({{ states('sensor.bwssb_e448219_water_consumption') }} L, meter {{ states('sensor.bwssb_e448219_meter_reading') }} m³)

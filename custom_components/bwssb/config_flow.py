@@ -195,6 +195,10 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_BRIDGE_URL,
                     default=(user_input or {}).get(CONF_BRIDGE_URL, ""),
                 ): str,
+                vol.Optional(
+                    CONF_BRIDGE_TOKEN,
+                    default=(user_input or {}).get(CONF_BRIDGE_TOKEN, ""),
+                ): str,
             }
         )
         return self.async_show_form(
@@ -214,7 +218,7 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
-    """Manage Account IDs, polling cadence, SSL verification, and optional relay URL post-setup."""
+    """Manage Account IDs, polling cadence, SSL verification, and BBPS/relay bridge post-setup."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._entry = config_entry
@@ -252,6 +256,10 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_BRIDGE_URL,
             self._entry.data.get(CONF_BRIDGE_URL, ""),
         )
+        current_bridge_token = self._entry.options.get(
+            CONF_BRIDGE_TOKEN,
+            self._entry.data.get(CONF_BRIDGE_TOKEN, ""),
+        )
         current_verify_ssl = bool(
             self._entry.options.get(CONF_VERIFY_SSL, self._entry.data.get(CONF_VERIFY_SSL, True))
         )
@@ -267,6 +275,7 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
                 ),
                 vol.Optional(CONF_VERIFY_SSL, default=current_verify_ssl): bool,
                 vol.Optional(CONF_BRIDGE_URL, default=current_bridge or ""): str,
+                vol.Optional(CONF_BRIDGE_TOKEN, default=current_bridge_token or ""): str,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

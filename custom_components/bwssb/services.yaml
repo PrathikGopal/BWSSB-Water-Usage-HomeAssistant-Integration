@@ -11,17 +11,22 @@ refresh_bill:
 
 import_bill:
   name: Import BWSSB Bill & Meter Reading
-  description: Update an Account ID's Home Assistant entities directly from a receipt or automation when BWSSB Quick Pay gates on OTP.
+  description: Update an Account ID directly from a raw BWSSB SMS/email/receipt snippet (raw_text) OR structured numbers — zero login and zero CAPTCHA.
   fields:
     rr_number:
-      name: RR Number
-      required: true
+      name: RR Number (Optional if included inside raw_text)
       example: "N-353449"
       selector:
         text:
+    raw_text:
+      name: Raw BWSSB SMS / Email / Receipt Text (Auto-Parser)
+      description: Paste any BWSSB SMS alert, e-bill text, or Sajala HTML snippet; Home Assistant extracts RR Number, bill amount, meter readings, and due date automatically.
+      example: "BWSSB Bill for RR N-353449: Bill Amt Rs.350.00, Prev Rdg 2040, Pres Rdg 2057, Due Date 25-11-2026"
+      selector:
+        text:
+          multiline: true
     total_bill_amount:
       name: Total Bill Payable (INR)
-      required: true
       example: 350.0
       selector:
         number:

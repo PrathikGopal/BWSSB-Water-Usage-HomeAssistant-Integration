@@ -495,11 +495,12 @@ export function generateReadmeMarkdown(opts: IntegrationConfigOptions): string {
 
 ## Features
 
-- **RR-Number-Only Post-Install Setup (No User Account)**: Ships cleanly with **zero hardcoded Account IDs** and requires **no portal username or password**. Simply add one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) in **Settings → Devices & Services → + Add Integration** and Home Assistant fetches water bill and meter readings automatically.
+- **RR-Number-Only Post-Install Setup (No User Account)**: Ships cleanly with **zero hardcoded Account IDs** and requires **no portal username or password**. Simply add one or multiple comma-separated RR Numbers (e.g. \`${accounts.join(', ')}\`) in **Settings → Devices & Services → + Add Integration** and Home Assistant registers your meter devices immediately.
+- **No-Login / No-CAPTCHA Sync Options**: Supports direct **BWSSB Sajala Quick Pay** polling, **NPCI BBPS Utility Bill Fetch (\`BWSSB0000KAR01\`)** via an optional API/Relay URL + Bearer/API Key, and a **zero-login Local Webhook + \`bwssb.import_bill\` SMS/Receipt Auto-Parser** (e.g. iOS Shortcuts or Android SMS Forwarder pushing monthly BWSSB alerts straight to Home Assistant).
 - **Flexible Multi-Account Management**:
   - Enter multiple comma-separated RR Numbers in one setup step, **or**
   - Click **+ Add Integration** again anytime to add separate properties, **or**
-  - Click **Configure** on any installed BWSSB entry to add/remove RR Numbers, change alert thresholds, or attach an optional relay/BBPS URL.
+  - Click **Configure** on any installed BWSSB entry to add/remove RR Numbers, change alert thresholds, or attach a BBPS/Relay URL and token.
 - **Complete Water Bill & Meter Reading Sensors**: Exposes net payable bill (\`INR\`), bill & due dates, previous and current meter readings (\`m³\`), monthly consumption (\`L\` & \`kL\`), water/sanitary/meter charges, arrears, and last payment receipt data.
 - **Built-In Integration Brand & Entity Icons**: Ships local light/dark PNG brand icons for the Home Assistant **Add Integration** picker and integration cards plus \`icons.json\` state-aware entity icons.
 
@@ -746,6 +747,26 @@ service: bwssb.refresh_bill
 data:
   rr_number: "${primaryRr}" # Optional; omit to refresh all configured accounts
 \`\`\`
+### \`bwssb.import_bill\` (\`mdi:file-document-plus-outline\`)
+
+Push a bill from an SMS/email/OCR receipt string (\`raw_text\`) or structured fields — persists automatically across Home Assistant restarts:
+
+\`\`\`yaml
+service: bwssb.import_bill
+data:
+  rr_number: "${primaryRr}"
+  raw_text: "BWSSB Bill for RR ${primaryRr}: Bill Amt Rs.350.00, Prev Rdg 2040, Pres Rdg 2057, Due Date 25-11-2026"
+\`\`\`
+
+### Zero-Login SMS / Email Webhook Auto-Sync
+
+When BWSSB enforces OTP or CAPTCHA on Quick Pay, each integration entry automatically exposes a local Home Assistant webhook path (visible in **\`Sync Status\` → Attributes → \`webhook_path\`**, format \`/api/webhook/bwssb_<id>\`). Forward BWSSB SMS/email text or BBPS JSON to that webhook using HTTP \`POST\` (no login, no CAPTCHA, zero external APIs):
+
+\`\`\`bash
+curl -X POST http://homeassistant.local:8123/api/webhook/bwssb_<id> \\
+  -H "Content-Type: text/plain" \\
+  -d "BWSSB Bill for RR ${primaryRr}: Net Amount Due Rs.350.00, Prev Rdg 2040, Pres Rdg 2057, Due Date 25/11/2026"
+\`\`\`
 `;
 }
 
@@ -763,7 +784,7 @@ export function generateIntegrationFiles(opts: IntegrationConfigOptions): Integr
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/PrathikGopal/BWSSB-Water-Usage-HomeAssistant-Integration/issues",
   "requirements": [],
-  "version": "1.3.2"
+  "version": "1.4.0"
 }
 `;
 
@@ -799,6 +820,7 @@ DEFAULT_HIGH_USAGE_THRESHOLD_KL = ${thresholdKl}.0
 
 SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 SAJALA_QUICKPAY_HTTP_URL = "http://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+BBPS_BILLER_ID = "BWSSB0000KAR01"
 OWC_BASE_URL = "https://owc.bwssb.gov.in"
 OWC_LOGIN_URL = f"{OWC_BASE_URL}/"
 
@@ -823,6 +845,7 @@ import aiohttp
 from .const import (
     AUTH_MODE_BBPS,
     AUTH_MODE_PUBLIC,
+    BBPS_BILLER_ID,
     SAJALA_QUICKPAY_HTTP_URL,
     SAJALA_QUICKPAY_URL,
 )
@@ -899,8 +922,8 @@ def _parse_float(value: str | None, default: float = 0.0) -> float:
 def _parse_date(value: str | None) -> date | None:
     if not value:
         return None
-    text = value.strip()
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d %b %Y"):
+    text = str(value).strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(text, fmt).date()
         except ValueError:
@@ -960,9 +983,11 @@ class _BwssbHtmlExtractor(HTMLParser):
         self.form_action: str | None = None
         self.hidden_inputs: dict[str, str] = {}
         self.inputs: list[dict[str, str]] = []
+        self.has_captcha_widget: bool = False
         self.postback_href: str | None = None
         self.kv: dict[str, str] = {}
         self._in_title = False
+        self._ignore_depth = 0
         self._title_buf: list[str] = []
         self._tr_cells: list[str] = []
         self._in_tr = False
@@ -974,6 +999,13 @@ class _BwssbHtmlExtractor(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if t in ("script", "style"):
+            self._ignore_depth += 1
+            return
+
+        if self._ignore_depth > 0:
+            return
 
         if t == "title":
             self._in_title = True
@@ -990,18 +1022,22 @@ class _BwssbHtmlExtractor(HTMLParser):
         elif t == "input":
             inp_type = attr_map.get("type", "text").lower()
             name = attr_map.get("name", "")
+            el_id = attr_map.get("id", "")
+            placeholder = attr_map.get("placeholder", "")
             val = attr_map.get("value", "")
             if inp_type == "hidden" and name:
                 self.hidden_inputs[name] = val
-            if name:
+            if name or el_id:
                 self.inputs.append({
                     "tag": "input",
                     "type": inp_type,
                     "name": name,
-                    "id": attr_map.get("id", ""),
-                    "placeholder": attr_map.get("placeholder", ""),
+                    "id": el_id,
+                    "placeholder": placeholder,
                     "value": val,
                 })
+            if inp_type != "hidden" and "captcha" in f"{name} {el_id} {placeholder}".lower():
+                self.has_captcha_widget = True
         elif t == "button":
             self._button_ctx = {
                 "tag": "button",
@@ -1017,12 +1053,24 @@ class _BwssbHtmlExtractor(HTMLParser):
             if "__doPostBack" in href:
                 self.postback_href = href
 
+        cls_id_src = f"{attr_map.get('class', '')} {attr_map.get('id', '')} {attr_map.get('src', '')}".lower()
+        if any(marker in cls_id_src for marker in ("g-recaptcha", "h-captcha", "captchaimage", "txtcaptcha", "imgcaptcha")):
+            self.has_captcha_widget = True
+
         el_id = attr_map.get("id", "")
         if el_id and (t in self._ID_TAGS or "lbl" in el_id.lower() or "txt" in el_id.lower()):
             self._id_stack.append((t, el_id.lower(), []))
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if t in ("script", "style"):
+            if self._ignore_depth > 0:
+                self._ignore_depth -= 1
+            return
+
+        if self._ignore_depth > 0:
+            return
+
         if t == "title" and self._in_title:
             self.title = " ".join("".join(self._title_buf).split())
             self._in_title = False
@@ -1064,7 +1112,7 @@ class _BwssbHtmlExtractor(HTMLParser):
             self._text_parts.append("\\n")
 
     def handle_data(self, data: str) -> None:
-        if not data:
+        if not data or self._ignore_depth > 0:
             return
         if self._in_title:
             self._title_buf.append(data)
@@ -1167,8 +1215,248 @@ def parse_bwssb_html(html: str, rr_number: str, source: str) -> BwssbBillData:
     )
 
 
+def parse_bwssb_text(
+    raw_text: str,
+    rr_fallback: str | None = None,
+    source: str = "webhook",
+) -> BwssbBillData:
+    """Parse raw BWSSB SMS alerts, email notifications, receipt text, or HTML without login."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise BwssbApiError("Empty BWSSB text payload")
+
+    rr_match = re.search(
+        r"(?:rr\\s*(?:no|number|#)?|account\\s*(?:id|no)?|acct)\\s*[:\\-]?\\s*([A-Z0-9]{1,4}-?\\d{4,10})",
+        text,
+        re.IGNORECASE,
+    )
+    rr_number = (rr_match.group(1) if rr_match else (rr_fallback or "")).strip().upper()
+
+    if any(tag in text.lower() for tag in ("<table", "<tr", "<td", "<span")):
+        if not rr_number:
+            raise BwssbApiError("Could not detect RR Number from HTML snippet")
+        return parse_bwssb_html(text, rr_number, source)
+
+    def rx_float(pattern: str, default: float = 0.0) -> float:
+        m = re.search(pattern, text, re.IGNORECASE)
+        return _parse_float(m.group(1), default) if m else default
+
+    def rx_str(pattern: str) -> str | None:
+        m = re.search(pattern, text, re.IGNORECASE)
+        return m.group(1).strip() if m else None
+
+    bill_no = rx_str(r"bill\\s*(?:no|number|#)\\s*[:\\-]?\\s*([A-Z0-9\\-/]{4,24})")
+    due_raw = rx_str(
+        r"(?:due\\s*(?:date|dt|on|by)|last\\s*date)\\s*[:\\-]?\\s*"
+        r"(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{2,4}|\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4})"
+    )
+    bill_raw = rx_str(
+        r"(?:bill\\s*(?:date|dt)|rdg\\s*(?:date|dt)|reading\\s*date)\\s*[:\\-]?\\s*"
+        r"(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{2,4}|\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4})"
+    )
+
+    prev_m3 = rx_float(r"prev(?:ious)?\\s*(?:rdg|reading)\\s*[:\\-]?\\s*([\\d,]+(?:\\.\\d{1,3})?)")
+    curr_m3 = rx_float(r"(?:pres(?:ent)?|curr(?:ent)?)\\s*(?:rdg|reading)\\s*[:\\-]?\\s*([\\d,]+(?:\\.\\d{1,3})?)")
+    if prev_m3 >= 100000:
+        prev_m3 = round(prev_m3 / 1000.0, 3)
+    if curr_m3 >= 100000:
+        curr_m3 = round(curr_m3 / 1000.0, 3)
+
+    cons_match = re.search(
+        r"(?:consumption|cons(?:umed)?|water\\s*used|usage)\\s*(?:-?\\s*(?:ltrs?|litres?|kl))?\\s*[:\\-]?\\s*([\\d,]+(?:\\.\\d{1,3})?)\\s*(kl|ltrs?|litres?|l)?",
+        text,
+        re.IGNORECASE,
+    )
+    cons_kl = 0.0
+    if cons_match:
+        val = _parse_float(cons_match.group(1))
+        unit = (cons_match.group(2) or "").lower()
+        if unit in ("l", "ltr", "ltrs", "litre", "litres") or (not unit and val >= 1000):
+            cons_kl = round(val / 1000.0, 3)
+        else:
+            cons_kl = val
+    elif curr_m3 > prev_m3:
+        cons_kl = round(curr_m3 - prev_m3, 3)
+
+    water_charges = rx_float(r"water\\s*charges?\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)")
+    sanitary_charges = rx_float(r"(?:sanitary|sewerage)\\s*charges?\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)")
+    meter_charges = rx_float(r"meter\\s*charges?\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)", 50.0)
+    arrears = rx_float(r"arrears\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)")
+    last_payment = rx_float(r"last\\s*payment\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)")
+
+    total_bill = rx_float(
+        r"(?:net\\s*amount\\s*due|net\\s*payable|bill\\s*amt|bill\\s*amount|total\\s*(?:bill|amount|due)|amount\\s*payable)\\s*[:\\-]?\\s*(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)"
+    )
+    if total_bill == 0.0:
+        total_bill = rx_float(r"(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)")
+
+    if not rr_number:
+        raise BwssbApiError("Could not locate BWSSB RR Number in message text")
+    if total_bill == 0.0 and curr_m3 == 0.0 and cons_kl == 0.0 and water_charges == 0.0 and not bill_no:
+        raise BwssbApiError(f"Could not extract bill amount or meter reading for RR {rr_number}")
+
+    lower = text.lower()
+    if any(k in lower for k in ("payment received", "thank you for paying", "status: paid", "paid rs", "paid ₹")):
+        status = "Paid"
+    elif "overdue" in lower:
+        status = "Overdue"
+    else:
+        status = "Due"
+
+    consumer_name = rx_str(r"consumer\\s*name\\s*[:\\-]?\\s*([A-Za-z .]{2,60})") or f"BWSSB {rr_number}"
+    sub_division = rx_str(r"sub\\s*div(?:ision)?\\s*[:\\-]?\\s*([A-Z0-9\\-]{2,12})")
+
+    return BwssbBillData(
+        rr_number=rr_number,
+        consumer_name=consumer_name,
+        consumer_number=None,
+        sub_division=sub_division,
+        bill_number=bill_no or f"BW-{rr_number}",
+        bill_date=_parse_date(bill_raw),
+        due_date=_parse_date(due_raw),
+        previous_reading_m3=prev_m3,
+        current_reading_m3=curr_m3,
+        consumption_kl=cons_kl,
+        consumption_litres=round(cons_kl * 1000.0, 1),
+        water_charges=water_charges,
+        sanitary_charges=sanitary_charges,
+        borewell_charges=0.0,
+        meter_charges=meter_charges,
+        arrears=arrears,
+        total_bill_amount=total_bill,
+        amount_after_due_date=None,
+        last_payment_amount=last_payment,
+        last_payment_date=None,
+        device_number=None,
+        status=status,
+        tariff_category="Domestic",
+        raw_source=source,
+    )
+
+
+def parse_bbps_payload(
+    data: dict[str, Any],
+    rr_number: str,
+    source: str = "bbps_bridge",
+) -> BwssbBillData:
+    """Normalize standard NPCI BBPS (BWSSB0000KAR01), Setu/KwikAPI/Cashfree, or custom relay JSON."""
+    bill_src: dict[str, Any] = data
+    for key in ("billFetchResponse", "data", "record", "billDetails", "response"):
+        nested = bill_src.get(key)
+        if isinstance(nested, dict):
+            bill_src = nested
+            if isinstance(bill_src.get("billFetchResponse"), dict):
+                bill_src = bill_src["billFetchResponse"]
+            break
+    if isinstance(bill_src.get("bills"), list) and bill_src["bills"] and isinstance(bill_src["bills"][0], dict):
+        bill_src = bill_src["bills"][0]
+
+    extra_kv: dict[str, str] = {}
+    add_info = bill_src.get("additionalInfo")
+    if isinstance(add_info, dict) and isinstance(add_info.get("tag"), list):
+        add_info = add_info["tag"]
+    if isinstance(add_info, list):
+        for item in add_info:
+            if isinstance(item, dict) and item.get("name") and item.get("value") is not None:
+                extra_kv[str(item["name"]).strip().lower()] = str(item["value"]).strip()
+
+    def pick_num(*keys: str, default: float = 0.0) -> float:
+        for k in keys:
+            val = bill_src.get(k)
+            if val is not None and str(val).strip() != "":
+                return _parse_float(str(val), default)
+        for k in keys:
+            k_low = k.lower()
+            for ek, ev in extra_kv.items():
+                if k_low in ek:
+                    return _parse_float(ev, default)
+        return default
+
+    def pick_str(*keys: str) -> str | None:
+        for k in keys:
+            val = bill_src.get(k)
+            if val is not None and str(val).strip() != "":
+                return str(val).strip()
+        for k in keys:
+            k_low = k.lower()
+            for ek, ev in extra_kv.items():
+                if k_low in ek:
+                    return ev
+        return None
+
+    resolved_rr = (pick_str("rrNumber", "rr_number", "rr number", "customerId") or rr_number).strip().upper()
+    prev_m3 = pick_num("previousReadingM3", "previous_reading_m3", "prevReading", "previous reading", "prev rdg")
+    curr_m3 = pick_num("currentReadingM3", "current_reading_m3", "currReading", "current reading", "pres rdg")
+    if prev_m3 >= 100000:
+        prev_m3 = round(prev_m3 / 1000.0, 3)
+    if curr_m3 >= 100000:
+        curr_m3 = round(curr_m3 / 1000.0, 3)
+
+    cons_kl = pick_num("consumptionKl", "consumption_kl", "consumption")
+    cons_l = pick_num("consumptionLitres", "consumption_litres")
+    if cons_kl == 0.0 and cons_l > 0.0:
+        cons_kl = round(cons_l / 1000.0, 3)
+    elif cons_kl >= 1000:
+        cons_kl = round(cons_kl / 1000.0, 3)
+    elif cons_kl == 0.0 and curr_m3 > prev_m3:
+        cons_kl = round(curr_m3 - prev_m3, 3)
+    if cons_l == 0.0:
+        cons_l = round(cons_kl * 1000.0, 1)
+
+    total_bill = pick_num(
+        "totalBillAmount",
+        "total_bill_amount",
+        "billAmount",
+        "bill_amount",
+        "netAmount",
+        "payableAmount",
+        "amount",
+    )
+    water_charges = pick_num("waterCharges", "water_charges", "water charge")
+    sanitary_charges = pick_num("sanitaryCharges", "sanitary_charges", "sanitary charge")
+
+    if total_bill == 0.0 and water_charges == 0.0 and curr_m3 == 0.0 and not pick_str("billNumber", "bill_number"):
+        raise BwssbApiError(f"BBPS/Relay JSON did not contain recognizable bill fields for RR {resolved_rr}")
+
+    after_due = pick_num("amountAfterDueDate", "amount_after_due_date", default=0.0)
+    status_raw = (pick_str("status", "billStatus") or "Due").strip()
+    if "paid" in status_raw.lower():
+        status = "Paid"
+    elif "overdue" in status_raw.lower():
+        status = "Overdue"
+    else:
+        status = "Due"
+
+    return BwssbBillData(
+        rr_number=resolved_rr,
+        consumer_name=pick_str("consumerName", "consumer_name", "customerName", "name") or f"BWSSB {resolved_rr}",
+        consumer_number=pick_str("consumerNumber", "consumer_number"),
+        sub_division=pick_str("subDivision", "sub_division"),
+        bill_number=pick_str("billNumber", "bill_number", "billNo") or f"BW-{resolved_rr}",
+        bill_date=_parse_date(pick_str("billDate", "bill_date")),
+        due_date=_parse_date(pick_str("dueDate", "due_date", "billDueDate")),
+        previous_reading_m3=prev_m3,
+        current_reading_m3=curr_m3,
+        consumption_kl=cons_kl,
+        consumption_litres=cons_l,
+        water_charges=water_charges,
+        sanitary_charges=sanitary_charges,
+        borewell_charges=pick_num("borewellCharges", "borewell_charges"),
+        meter_charges=pick_num("meterCharges", "meter_charges", default=50.0),
+        arrears=pick_num("arrears", "arrearsAmount"),
+        total_bill_amount=total_bill,
+        amount_after_due_date=after_due if after_due > 0 else None,
+        last_payment_amount=pick_num("lastPaymentAmount", "last_payment_amount"),
+        last_payment_date=_parse_date(pick_str("lastPaymentDate", "last_payment_date")),
+        device_number=pick_str("deviceNumber", "device_number"),
+        status=status,
+        tariff_category=pick_str("category", "tariffCategory", "tariff_category") or "Domestic",
+        raw_source=source,
+    )
+
+
 class BwssbApiClient:
-    """RR-only client connecting directly to BWSSB Quick Pay without a user account."""
+    """RR-only client supporting Sajala Quick Pay and NPCI BBPS (BWSSB0000KAR01) JSON fetch."""
 
     def __init__(
         self,
@@ -1260,20 +1548,27 @@ class BwssbApiClient:
                 last_err = BwssbApiError(f"Unable to reach {target_url}: {err}")
                 continue
 
-            landing_lower = landing_html.lower()
-            if ("captcha" in landing_lower or "recaptcha" in landing_lower) and "txt" in landing_lower:
-                last_err = BwssbOtpError("BWSSB Sajala Quick Pay requires CAPTCHA verification")
-                break
-
             form_parser = _BwssbHtmlExtractor()
             form_parser.feed(landing_html)
             form_parser.close()
             base_payload: dict[str, str] = dict(form_parser.hidden_inputs)
+            visible_inputs = [
+                (i.get("name") or i.get("id") or i.get("type"))
+                for i in form_parser.inputs
+                if i.get("type") != "hidden"
+            ]
+
+            if form_parser.has_captcha_widget:
+                last_err = BwssbOtpError(
+                    f"BWSSB Quick Pay ({resolved_url}, title={form_parser.title!r}, "
+                    f"inputs={visible_inputs[:6]}) presented a visible CAPTCHA field."
+                )
+                break
 
             if "__VIEWSTATE" not in base_payload:
                 last_err = BwssbApiError(
                     f"{resolved_url} did not return ASP.NET __VIEWSTATE (page title: "
-                    f"{form_parser.title or 'unknown'})"
+                    f"{form_parser.title or 'unknown'}, inputs={visible_inputs[:6]})"
                 )
                 continue
 
@@ -1333,9 +1628,24 @@ class BwssbApiClient:
                     last_err = BwssbApiError(f"Sajala POST lookup failed on {post_url}: {err}")
                     continue
 
-                lower = result_html.lower()
-                if (
-                    any(
+                try:
+                    return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
+                except BwssbApiError as parse_err:
+                    post_parser = _BwssbHtmlExtractor()
+                    post_parser.feed(result_html)
+                    post_parser.close()
+                    post_inputs = [
+                        (i.get("name") or i.get("id") or i.get("type"))
+                        for i in post_parser.inputs
+                        if i.get("type") != "hidden"
+                    ]
+                    lower = result_html.lower()
+                    if post_parser.has_captcha_widget:
+                        raise BwssbOtpError(
+                            f"BWSSB Quick Pay requested CAPTCHA on submit (title={post_parser.title!r}, "
+                            f"inputs={post_inputs[:6]})."
+                        ) from parse_err
+                    if any(
                         kw in lower
                         for kw in (
                             "enter otp",
@@ -1346,79 +1656,75 @@ class BwssbApiClient:
                             "one time password",
                             "otp has been sent",
                         )
+                    ):
+                        raise BwssbOtpError(
+                            f"BWSSB Sajala Quick Pay requested OTP verification before displaying bill details "
+                            f"(title={post_parser.title!r}, inputs={post_inputs[:6]})."
+                        ) from parse_err
+                    last_err = BwssbApiError(
+                        f"{parse_err} (title={post_parser.title!r}, inputs={post_inputs[:6]})"
                     )
-                    and "lblbillamount" not in lower
-                ):
-                    raise BwssbOtpError(
-                        "BWSSB Sajala Quick Pay requested OTP verification before displaying bill details."
-                    )
-
-                try:
-                    return parse_bwssb_html(result_html, rr_number, "sajala_quickpay")
-                except BwssbApiError as parse_err:
-                    last_err = parse_err
 
         raise last_err or BwssbApiError("Unable to reach BWSSB Sajala Quick Pay")
 
     async def _fetch_via_bbps_bridge(self, rr_number: str) -> BwssbBillData:
-        """Fetch normalized water bill and meter reading JSON for rr_number from optional bridge URL."""
+        """Fetch live BWSSB bill via NPCI BBPS (billerId BWSSB0000KAR01) POST or custom GET JSON bridge."""
         if not self._bridge_url:
-            raise BwssbApiError("Optional Relay / BBPS bridge URL is not configured")
+            raise BwssbApiError("Optional BBPS / Relay URL is not configured")
 
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if self._bridge_token:
             headers["Authorization"] = f"Bearer {self._bridge_token}"
+            headers["x-api-key"] = self._bridge_token
+
+        bbps_body = {
+            "billerId": BBPS_BILLER_ID,
+            "customerParams": {"tag": [{"name": "RR Number", "value": rr_number}]},
+            "rrNumber": rr_number,
+            "rr_number": rr_number,
+        }
+
+        data: dict[str, Any] | None = None
+        last_err: Exception | None = None
+        timeout = aiohttp.ClientTimeout(total=20)
 
         try:
-            async with self._session.get(
-                self._bridge_url,
-                params={"rr_number": rr_number},
-                headers=headers,
-                timeout=aiohttp.ClientTimeout(total=20),
+            async with self._session.post(
+                self._bridge_url, json=bbps_body, headers=headers, timeout=timeout
             ) as resp:
                 if resp.status in (401, 403):
-                    raise BwssbAuthError("Relay / BBPS bridge rejected authentication token")
-                if resp.status >= 400:
-                    raise BwssbApiError(f"Relay / BBPS bridge returned HTTP {resp.status}")
-                data = await resp.json()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise BwssbApiError(f"Unable to reach Relay / BBPS bridge: {err}") from err
+                    raise BwssbAuthError("BBPS / Relay endpoint rejected authentication token")
+                if resp.status < 400:
+                    parsed = await resp.json(content_type=None)
+                    if isinstance(parsed, dict):
+                        data = parsed
+                elif resp.status not in (404, 405, 501):
+                    last_err = BwssbApiError(f"BBPS / Relay POST returned HTTP {resp.status}")
+        except BwssbAuthError:
+            raise
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            last_err = BwssbApiError(f"BBPS / Relay POST failed: {err}")
 
-        bill_src = data.get("record") if isinstance(data.get("record"), dict) else data
-        cons_kl = float(bill_src.get("consumptionKl", bill_src.get("consumption_kl", 0)))
-        prev_m3 = float(bill_src.get("previousReadingM3", bill_src.get("previous_reading_m3", 0)))
-        curr_m3 = float(bill_src.get("currentReadingM3", bill_src.get("current_reading_m3", 0)))
-        if prev_m3 >= 100000:
-            prev_m3 = round(prev_m3 / 1000.0, 3)
-        if curr_m3 >= 100000:
-            curr_m3 = round(curr_m3 / 1000.0, 3)
+        if data is None:
+            try:
+                async with self._session.get(
+                    self._bridge_url,
+                    params={"rr_number": rr_number, "billerId": BBPS_BILLER_ID},
+                    headers=headers,
+                    timeout=timeout,
+                ) as resp:
+                    if resp.status in (401, 403):
+                        raise BwssbAuthError("BBPS / Relay endpoint rejected authentication token")
+                    if resp.status >= 400:
+                        raise BwssbApiError(f"BBPS / Relay GET returned HTTP {resp.status}")
+                    parsed = await resp.json(content_type=None)
+                    if not isinstance(parsed, dict):
+                        raise BwssbApiError("BBPS / Relay response was not a JSON object")
+                    data = parsed
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                raise BwssbApiError(f"Unable to reach BBPS / Relay URL: {last_err or err}") from err
 
-        return BwssbBillData(
-            rr_number=bill_src.get("rrNumber", rr_number),
-            consumer_name=bill_src.get("consumerName", f"BWSSB {rr_number}"),
-            consumer_number=bill_src.get("consumerNumber"),
-            sub_division=bill_src.get("subDivision"),
-            bill_number=bill_src.get("billNumber", f"BW-{rr_number}"),
-            bill_date=_parse_date(bill_src.get("billDate")),
-            due_date=_parse_date(bill_src.get("dueDate")),
-            previous_reading_m3=prev_m3,
-            current_reading_m3=curr_m3,
-            consumption_kl=cons_kl,
-            consumption_litres=float(bill_src.get("consumptionLitres", cons_kl * 1000)),
-            water_charges=float(bill_src.get("waterCharges", 0)),
-            sanitary_charges=float(bill_src.get("sanitaryCharges", 0)),
-            borewell_charges=float(bill_src.get("borewellCharges", 0)),
-            meter_charges=float(bill_src.get("meterCharges", 50)),
-            arrears=float(bill_src.get("arrears", 0)),
-            total_bill_amount=float(bill_src.get("totalBillAmount", 0)),
-            amount_after_due_date=bill_src.get("amountAfterDueDate"),
-            last_payment_amount=float(bill_src.get("lastPaymentAmount", 0)),
-            last_payment_date=_parse_date(bill_src.get("lastPaymentDate")),
-            device_number=bill_src.get("deviceNumber"),
-            status=bill_src.get("status", "Due"),
-            tariff_category=bill_src.get("category", "Domestic"),
-            raw_source="bbps_bridge",
-        )
+        return parse_bbps_payload(data, rr_number, source="bbps_bridge")
 `;
 
   const coordinatorPy = `"""DataUpdateCoordinator for multi-account BWSSB Water Billing & Usage."""
@@ -1481,6 +1787,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.config_entry = entry
         self.rr_numbers = _extract_rr_numbers(entry)
+        self.webhook_id = f"{DOMAIN}_{entry.entry_id[:16]}"
         self.last_sync_error: str | None = None
         self.allow_offline_setup = bool(
             entry.options.get(
@@ -1541,6 +1848,24 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         serialized = {rr: bill_to_dict(bill) for rr, bill in bills.items()}
         await self._store.async_save(serialized)
 
+    def resolve_rr(self, rr_number: str) -> str | None:
+        """Match an RR Number against this coordinator's configured accounts (hyphen-insensitive)."""
+        norm = rr_number.strip().upper().replace("-", "")
+        for configured in self.rr_numbers:
+            if configured.replace("-", "") == norm:
+                return configured
+        return None
+
+    async def async_apply_bill(self, bill: BwssbBillData) -> None:
+        """Apply an imported, webhook, or fetched bill and persist it immediately."""
+        target_key = self.resolve_rr(bill.rr_number) or bill.rr_number
+        bill.rr_number = target_key
+        updated = dict(self.data or {})
+        updated[target_key] = bill
+        self.last_sync_error = None
+        await self.async_save_data(updated)
+        self.async_set_updated_data(updated)
+
     async def _async_update_data(self) -> dict[str, BwssbBillData]:
         if not self.rr_numbers:
             raise UpdateFailed("No BWSSB Account IDs configured")
@@ -1571,15 +1896,26 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
 from __future__ import annotations
 
 from datetime import date
+import json
+import logging
+from typing import Any
+
+from aiohttp import web
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 
-from .api import BwssbBillData
+from .api import (
+    BwssbApiError,
+    BwssbBillData,
+    parse_bbps_payload,
+    parse_bwssb_text,
+)
 from .const import CONF_RR_NUMBER, DOMAIN
 from .coordinator import BwssbDataUpdateCoordinator
 
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 
@@ -1598,59 +1934,105 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def handle_refresh_bill(call: ServiceCall) -> None:
         target_rr = str(call.data.get(CONF_RR_NUMBER, "")).strip().upper()
         for coord in hass.data.get(DOMAIN, {}).values():
-            if not target_rr or target_rr in coord.rr_numbers:
+            if not target_rr or coord.resolve_rr(target_rr) is not None:
                 await coord.async_request_refresh()
 
     async def handle_import_bill(call: ServiceCall) -> None:
         target_rr = str(call.data.get(CONF_RR_NUMBER, "")).strip().upper()
-        if not target_rr:
-            return
-        prev_m3 = float(call.data.get("previous_reading_m3", 0.0))
-        curr_m3 = float(call.data.get("current_reading_m3", 0.0))
-        cons_l = float(call.data.get("consumption_litres", max(0.0, (curr_m3 - prev_m3) * 1000.0)))
-        cons_kl = round(cons_l / 1000.0, 3)
+        raw_text = str(call.data.get("raw_text") or "").strip()
 
-        def parse_iso(val: str | None) -> date | None:
-            if not val:
-                return None
-            try:
-                return date.fromisoformat(str(val).strip())
-            except ValueError:
-                return None
+        if raw_text:
+            bill = parse_bwssb_text(raw_text, rr_fallback=target_rr or None, source="service_import")
+            target_rr = bill.rr_number
+        else:
+            if not target_rr:
+                return
+            prev_m3 = float(call.data.get("previous_reading_m3", 0.0))
+            curr_m3 = float(call.data.get("current_reading_m3", 0.0))
+            cons_l = float(call.data.get("consumption_litres", max(0.0, (curr_m3 - prev_m3) * 1000.0)))
+            cons_kl = round(cons_l / 1000.0, 3)
 
-        bill = BwssbBillData(
-            rr_number=target_rr,
-            consumer_name=str(call.data.get("consumer_name") or f"BWSSB {target_rr}"),
-            consumer_number=call.data.get("consumer_number"),
-            sub_division=call.data.get("sub_division"),
-            bill_number=str(call.data.get("bill_number") or f"BW-{target_rr}"),
-            bill_date=parse_iso(call.data.get("bill_date")),
-            due_date=parse_iso(call.data.get("due_date")),
-            previous_reading_m3=prev_m3,
-            current_reading_m3=curr_m3,
-            consumption_kl=cons_kl,
-            consumption_litres=cons_l,
-            water_charges=float(call.data.get("water_charges", 0.0)),
-            sanitary_charges=float(call.data.get("sanitary_charges", 0.0)),
-            borewell_charges=float(call.data.get("borewell_charges", 0.0)),
-            meter_charges=float(call.data.get("meter_charges", 50.0)),
-            arrears=float(call.data.get("arrears", 0.0)),
-            total_bill_amount=float(call.data.get("total_bill_amount", 0.0)),
-            amount_after_due_date=call.data.get("amount_after_due_date"),
-            last_payment_amount=float(call.data.get("last_payment_amount", 0.0)),
-            last_payment_date=parse_iso(call.data.get("last_payment_date")),
-            device_number=call.data.get("device_number"),
-            status=str(call.data.get("status") or "Due"),
-            tariff_category=str(call.data.get("tariff_category") or "Domestic"),
-            raw_source="service_import",
-        )
+            def parse_iso(val: str | None) -> date | None:
+                if not val:
+                    return None
+                try:
+                    return date.fromisoformat(str(val).strip())
+                except ValueError:
+                    return None
+
+            bill = BwssbBillData(
+                rr_number=target_rr,
+                consumer_name=str(call.data.get("consumer_name") or f"BWSSB {target_rr}"),
+                consumer_number=call.data.get("consumer_number"),
+                sub_division=call.data.get("sub_division"),
+                bill_number=str(call.data.get("bill_number") or f"BW-{target_rr}"),
+                bill_date=parse_iso(call.data.get("bill_date")),
+                due_date=parse_iso(call.data.get("due_date")),
+                previous_reading_m3=prev_m3,
+                current_reading_m3=curr_m3,
+                consumption_kl=cons_kl,
+                consumption_litres=cons_l,
+                water_charges=float(call.data.get("water_charges", 0.0)),
+                sanitary_charges=float(call.data.get("sanitary_charges", 0.0)),
+                borewell_charges=float(call.data.get("borewell_charges", 0.0)),
+                meter_charges=float(call.data.get("meter_charges", 50.0)),
+                arrears=float(call.data.get("arrears", 0.0)),
+                total_bill_amount=float(call.data.get("total_bill_amount", 0.0)),
+                amount_after_due_date=call.data.get("amount_after_due_date"),
+                last_payment_amount=float(call.data.get("last_payment_amount", 0.0)),
+                last_payment_date=parse_iso(call.data.get("last_payment_date")),
+                device_number=call.data.get("device_number"),
+                status=str(call.data.get("status") or "Due"),
+                tariff_category=str(call.data.get("tariff_category") or "Domestic"),
+                raw_source="service_import",
+            )
+
         for coord in hass.data.get(DOMAIN, {}).values():
-            if target_rr in coord.rr_numbers:
-                updated = dict(coord.data or {})
-                updated[target_rr] = bill
-                coord.last_sync_error = None
-                await coord.async_save_data(updated)
-                coord.async_set_updated_data(updated)
+            if coord.resolve_rr(target_rr) is not None:
+                await coord.async_apply_bill(bill)
+
+    async def handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Request) -> web.Response:
+        raw_body = await request.text()
+        fallback_rr = coordinator.rr_numbers[0] if coordinator.rr_numbers else None
+        content_type = (request.content_type or "").lower()
+        try:
+            if "json" in content_type or raw_body.lstrip().startswith("{"):
+                payload = json.loads(raw_body)
+                if not isinstance(payload, dict):
+                    return web.json_response({"ok": False, "error": "JSON body must be an object"}, status=400)
+                text_val = payload.get("raw_text") or payload.get("message") or payload.get("sms") or payload.get("text")
+                rr_hint = str(payload.get("rr_number") or payload.get("rrNumber") or fallback_rr or "").strip().upper() or None
+                if text_val:
+                    bill = parse_bwssb_text(str(text_val), rr_fallback=rr_hint, source="webhook")
+                else:
+                    bill = parse_bbps_payload(payload, rr_hint or "", source="webhook")
+            else:
+                bill = parse_bwssb_text(raw_body, rr_fallback=fallback_rr, source="webhook")
+        except (ValueError, BwssbApiError) as err:
+            return web.json_response({"ok": False, "error": str(err)}, status=400)
+
+        await coordinator.async_apply_bill(bill)
+        return web.json_response(
+            {
+                "ok": True,
+                "rr_number": bill.rr_number,
+                "total_bill_amount": bill.total_bill_amount,
+                "current_reading_m3": bill.current_reading_m3,
+            }
+        )
+
+    try:
+        from homeassistant.components import webhook
+
+        webhook.async_register(
+            hass,
+            DOMAIN,
+            f"BWSSB {entry.title}",
+            coordinator.webhook_id,
+            handle_webhook,
+        )
+    except Exception as err:
+        _LOGGER.debug("BWSSB webhook registration skipped: %s", err)
 
     if not hass.services.has_service(DOMAIN, "refresh_bill"):
         hass.services.async_register(DOMAIN, "refresh_bill", handle_refresh_bill)
@@ -1666,10 +2048,19 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry and clean up services when the last entry is removed."""
+    """Unload a config entry and clean up webhook/services when removed."""
+    domain_entries = hass.data.get(DOMAIN, {})
+    coord = domain_entries.get(entry.entry_id)
+    if coord is not None:
+        try:
+            from homeassistant.components import webhook
+
+            webhook.async_unregister(hass, coord.webhook_id)
+        except Exception:
+            pass
+
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        domain_entries = hass.data.get(DOMAIN, {})
         domain_entries.pop(entry.entry_id, None)
         if not domain_entries:
             hass.services.async_remove(DOMAIN, "refresh_bill")
@@ -1874,6 +2265,10 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_BRIDGE_URL,
                     default=(user_input or {}).get(CONF_BRIDGE_URL, ""),
                 ): str,
+                vol.Optional(
+                    CONF_BRIDGE_TOKEN,
+                    default=(user_input or {}).get(CONF_BRIDGE_TOKEN, ""),
+                ): str,
             }
         )
         return self.async_show_form(
@@ -1893,7 +2288,7 @@ class BwssbConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
-    """Manage Account IDs, polling cadence, SSL verification, and optional relay URL post-setup."""
+    """Manage Account IDs, polling cadence, SSL verification, and BBPS/relay bridge post-setup."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._entry = config_entry
@@ -1931,6 +2326,10 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_BRIDGE_URL,
             self._entry.data.get(CONF_BRIDGE_URL, ""),
         )
+        current_bridge_token = self._entry.options.get(
+            CONF_BRIDGE_TOKEN,
+            self._entry.data.get(CONF_BRIDGE_TOKEN, ""),
+        )
         current_verify_ssl = bool(
             self._entry.options.get(CONF_VERIFY_SSL, self._entry.data.get(CONF_VERIFY_SSL, True))
         )
@@ -1946,6 +2345,7 @@ class BwssbOptionsFlowHandler(config_entries.OptionsFlow):
                 ),
                 vol.Optional(CONF_VERIFY_SSL, default=current_verify_ssl): bool,
                 vol.Optional(CONF_BRIDGE_URL, default=current_bridge or ""): str,
+                vol.Optional(CONF_BRIDGE_TOKEN, default=current_bridge_token or ""): str,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
@@ -2149,13 +2549,17 @@ class BwssbSyncStatusSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Senso
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        webhook_path = f"/api/webhook/{self.coordinator.webhook_id}"
         return {
             "rr_number": self._rr_number,
             "last_sync_error": self.coordinator.last_sync_error,
             "data_source": bill.raw_source if bill else None,
+            "webhook_id": self.coordinator.webhook_id,
+            "webhook_path": webhook_path,
             "hint": (
-                "If Quick Pay requests mobile/email OTP, call service bwssb.import_bill "
-                "or configure an authenticated Relay URL under Integration Options."
+                "No-login sync methods: (1) POST SMS/email/JSON to webhook_path, "
+                "(2) call service bwssb.import_bill with raw_text or fields, or "
+                "(3) configure an NPCI BBPS (BWSSB0000KAR01) / JSON Relay URL in Integration Options."
             ),
         }
 
@@ -2341,17 +2745,18 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
       },
       "fallback": {
         "title": "BWSSB Quick Pay Check ({rr_numbers})",
-        "description": "Automatic Quick Pay check reported: {error_detail}\\n\\nKeep 'Save RR Number(s) & sync automatically' checked to finish adding your devices right away (they will update automatically or via bwssb.import_bill), or uncheck 'Verify SSL certificate' / enter a Relay URL and uncheck offline setup to re-test live now.",
+        "description": "Automatic Quick Pay check reported: {error_detail}\\n\\nKeep 'Save RR Number(s) & sync automatically' checked to finish setup right away — then use the local Webhook (/api/webhook/...) or bwssb.import_bill (SMS/receipt text) without login or CAPTCHA, OR supply an NPCI BBPS (BWSSB0000KAR01) / JSON Relay URL + Token below and uncheck offline setup to connect live now.",
         "data": {
-          "allow_offline_setup": "Save RR Number(s) & sync automatically in background",
+          "allow_offline_setup": "Save RR Number(s) & sync via Webhook / Import / Background",
           "verify_ssl": "Verify SSL certificate (.gov.in)",
-          "bridge_url": "Optional Relay / BBPS JSON URL"
+          "bridge_url": "Optional BBPS (BWSSB0000KAR01) / JSON Relay URL",
+          "bridge_token": "Optional BBPS / Relay API Token (Bearer / x-api-key)"
         }
       }
     },
     "error": {
       "invalid_rr_number": "Enter one or more valid BWSSB RR Numbers (5–14 alphanumeric characters with at least 4 digits, separated by commas).",
-      "invalid_auth": "Optional Relay / BBPS bridge rejected the token.",
+      "invalid_auth": "Optional BBPS / Relay bridge rejected the authentication token.",
       "otp_required": "BWSSB Sajala Quick Pay requested OTP/CAPTCHA verification for unattended lookup.",
       "cannot_connect": "Could not connect to BWSSB Quick Pay to fetch bill and meter reading details for this RR Number."
     },
@@ -2362,14 +2767,15 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
   "options": {
     "step": {
       "init": {
-        "title": "Manage BWSSB Account IDs & Polling",
-        "description": "Add or remove comma-separated RR Numbers, adjust polling and SSL verification, or attach an optional Relay / BBPS URL.",
+        "title": "Manage BWSSB Account IDs & Sync Options",
+        "description": "Add or remove comma-separated RR Numbers, adjust polling and SSL verification, or attach an NPCI BBPS (BWSSB0000KAR01) / Relay URL and API token.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)",
           "verify_ssl": "Verify SSL certificate (.gov.in)",
-          "bridge_url": "Optional Relay / BBPS JSON URL"
+          "bridge_url": "Optional BBPS (BWSSB0000KAR01) / JSON Relay URL",
+          "bridge_token": "Optional BBPS / Relay API Token (Bearer / x-api-key)"
         }
       }
     },
@@ -2410,17 +2816,22 @@ class BwssbHighUsageSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Binary
 
 import_bill:
   name: Import BWSSB Bill & Meter Reading
-  description: Update an Account ID's Home Assistant entities directly from a receipt or automation when BWSSB Quick Pay gates on OTP.
+  description: Update an Account ID directly from a raw BWSSB SMS/email/receipt snippet (raw_text) OR structured numbers — zero login and zero CAPTCHA.
   fields:
     rr_number:
-      name: RR Number
-      required: true
+      name: RR Number (Optional if included inside raw_text)
       example: "N-353449"
       selector:
         text:
+    raw_text:
+      name: Raw BWSSB SMS / Email / Receipt Text (Auto-Parser)
+      description: Paste any BWSSB SMS alert, e-bill text, or Sajala HTML snippet; Home Assistant extracts RR Number, bill amount, meter readings, and due date automatically.
+      example: "BWSSB Bill for RR N-353449: Bill Amt Rs.350.00, Prev Rdg 2040, Pres Rdg 2057, Due Date 25-11-2026"
+      selector:
+        text:
+          multiline: true
     total_bill_amount:
       name: Total Bill Payable (INR)
-      required: true
       example: 350.0
       selector:
         number:

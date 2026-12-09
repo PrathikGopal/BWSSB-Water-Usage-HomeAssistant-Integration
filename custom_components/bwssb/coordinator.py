@@ -58,6 +58,7 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.config_entry = entry
         self.rr_numbers = _extract_rr_numbers(entry)
+        self.webhook_id = f"{DOMAIN}_{entry.entry_id[:16]}"
         self.last_sync_error: str | None = None
         self.allow_offline_setup = bool(
             entry.options.get(
@@ -117,6 +118,24 @@ class BwssbDataUpdateCoordinator(DataUpdateCoordinator[dict[str, BwssbBillData]]
         """Persist latest bill snapshot per RR Account ID across HA reloads/restarts."""
         serialized = {rr: bill_to_dict(bill) for rr, bill in bills.items()}
         await self._store.async_save(serialized)
+
+    def resolve_rr(self, rr_number: str) -> str | None:
+        """Match an RR Number against this coordinator's configured accounts (hyphen-insensitive)."""
+        norm = rr_number.strip().upper().replace("-", "")
+        for configured in self.rr_numbers:
+            if configured.replace("-", "") == norm:
+                return configured
+        return None
+
+    async def async_apply_bill(self, bill: BwssbBillData) -> None:
+        """Apply an imported, webhook, or fetched bill and persist it immediately."""
+        target_key = self.resolve_rr(bill.rr_number) or bill.rr_number
+        bill.rr_number = target_key
+        updated = dict(self.data or {})
+        updated[target_key] = bill
+        self.last_sync_error = None
+        await self.async_save_data(updated)
+        self.async_set_updated_data(updated)
 
     async def _async_update_data(self) -> dict[str, BwssbBillData]:
         if not self.rr_numbers:

@@ -25,11 +25,12 @@ AUTH_MODE_SAJALA = "sajala_otp"
 AUTH_MODE_BBPS = "bbps_bridge"
 
 DEFAULT_AUTH_MODE = "public_rr"
-DEFAULT_SCAN_INTERVAL_HOURS = 12
+DEFAULT_SCAN_INTERVAL_HOURS = 6
 DEFAULT_HIGH_USAGE_THRESHOLD_KL = 35.0
 
 SAJALA_QUICKPAY_URL = "https://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
 SAJALA_QUICKPAY_HTTP_URL = "http://bwsajala.karnataka.gov.in/bwssb_onlinepg/quickpay.aspx"
+BBPS_BILLER_ID = "BWSSB0000KAR01"
 OWC_BASE_URL = "https://owc.bwssb.gov.in"
 OWC_LOGIN_URL = f"{OWC_BASE_URL}/"
 

@@ -35,7 +35,7 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(manifest);
   const parsedManifest = JSON.parse(manifest.content);
   assert.equal(parsedManifest.domain, 'bwssb');
-  assert.equal(parsedManifest.version, '1.3.2');
+  assert.equal(parsedManifest.version, '1.4.0');
   assert.deepEqual(parsedManifest.requirements, []);
   assert.equal(parsedManifest.config_flow, true);
   assert.deepEqual(parsedManifest.codeowners, ['@PrathikGopal']);
@@ -53,6 +53,7 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(constPy?.content.includes('CONF_ALLOW_OFFLINE_SETUP = "allow_offline_setup"'));
   assert.ok(constPy?.content.includes('CONF_VERIFY_SSL = "verify_ssl"'));
   assert.ok(constPy?.content.includes('SAJALA_QUICKPAY_HTTP_URL'));
+  assert.ok(constPy?.content.includes('BBPS_BILLER_ID = "BWSSB0000KAR01"'));
   assert.ok(!constPy?.content.includes('DEFAULT_RR_NUMBER'));
   assert.ok(constPy?.content.includes('DEFAULT_SCAN_INTERVAL_HOURS = 12'));
 
@@ -62,6 +63,9 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   assert.ok(apiPy?.content.includes('aiohttp.ClientTimeout(total=15)'));
   assert.ok(apiPy?.content.includes('BwssbOtpError'));
   assert.ok(apiPy?.content.includes('HTMLParser'));
+  assert.ok(apiPy?.content.includes('has_captcha_widget'));
+  assert.ok(apiPy?.content.includes('parse_bwssb_text'));
+  assert.ok(apiPy?.content.includes('parse_bbps_payload'));
   assert.ok(apiPy?.content.includes('form_action'));
   assert.ok(apiPy?.content.includes('bill_to_dict'));
   assert.ok(!apiPy?.content.includes('from bs4 import'));
@@ -82,6 +86,7 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   const configFlowPy = files.find((f) => f.path === 'custom_components/bwssb/config_flow.py');
   assert.ok(configFlowPy?.content.includes('_parse_rr_numbers'));
   assert.ok(configFlowPy?.content.includes('CONF_RR_NUMBERS'));
+  assert.ok(configFlowPy?.content.includes('CONF_BRIDGE_TOKEN'));
   assert.ok(configFlowPy?.content.includes('async_step_fallback'));
   assert.ok(configFlowPy?.content.includes('AUTH_MODE_PUBLIC'));
   assert.ok(!configFlowPy?.content.includes('CONF_USERNAME'));
@@ -92,17 +97,27 @@ test('generateIntegrationFiles builds RR-only multi-account bundle without user 
   const coordinatorPy = files.find((f) => f.path === 'custom_components/bwssb/coordinator.py');
   assert.ok(coordinatorPy?.content.includes('Store'));
   assert.ok(coordinatorPy?.content.includes('async_load_cache'));
+  assert.ok(coordinatorPy?.content.includes('webhook_id'));
+  assert.ok(coordinatorPy?.content.includes('async_apply_bill'));
+  assert.ok(coordinatorPy?.content.includes('async_save_data'));
+  assert.ok(coordinatorPy?.content.includes('resolve_rr'));
 
   const initPy = files.find((f) => f.path === 'custom_components/bwssb/__init__.py');
   assert.ok(initPy?.content.includes('import_bill'));
+  assert.ok(initPy?.content.includes('handle_webhook'));
+  assert.ok(initPy?.content.includes('parse_bwssb_text'));
   assert.ok(initPy?.content.includes('async_remove'));
-  assert.ok(initPy?.content.includes('async_save_data'));
+  assert.ok(initPy?.content.includes('async_apply_bill'));
 
   const sensorPy = files.find((f) => f.path === 'custom_components/bwssb/sensor.py');
   assert.ok(sensorPy?.content.includes('for rr_number in coordinator.rr_numbers'));
   assert.ok(sensorPy?.content.includes('translation_key="meter_reading"'));
   assert.ok(sensorPy?.content.includes('BwssbSyncStatusSensor'));
+  assert.ok(sensorPy?.content.includes('webhook_path'));
   assert.ok(sensorPy?.content.includes('last_sync_error'));
+
+  const servicesYaml = files.find((f) => f.path === 'custom_components/bwssb/services.yaml');
+  assert.ok(servicesYaml?.content.includes('raw_text'));
 
   const automationsFile = files.find((f) => f.path === 'examples/automations.yaml');
   assert.ok(automationsFile?.content.includes('bwssb_overdue_escalation'));

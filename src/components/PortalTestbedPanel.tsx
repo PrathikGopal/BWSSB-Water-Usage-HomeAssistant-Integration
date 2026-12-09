@@ -1,11 +1,31 @@
 import { useRef, useState } from 'react';
-import { FileImage, Globe, Play, Upload } from 'lucide-react';
+import { Check, Copy, FileImage, Globe, Play, Upload } from 'lucide-react';
 import {
   SAMPLE_SAJALA_HTML,
   parseAccountIdsInput,
   type BwssbBillRecord,
   type ParsedHtmlBill,
 } from '../lib/bwssb';
+
+function buildImportBillYaml(record: BwssbBillRecord): string {
+  return [
+    'service: bwssb.import_bill',
+    'data:',
+    `  rr_number: "${record.rrNumber}"`,
+    `  bill_number: "${record.billNumber}"`,
+    `  bill_date: "${record.billDate}"`,
+    `  due_date: "${record.dueDate}"`,
+    `  previous_reading_m3: ${record.previousReadingM3}`,
+    `  current_reading_m3: ${record.currentReadingM3}`,
+    `  consumption_litres: ${record.consumptionLitres}`,
+    `  water_charges: ${record.waterCharges}`,
+    `  sanitary_charges: ${record.sanitaryCharges}`,
+    `  meter_charges: ${record.meterCharges}`,
+    `  arrears: ${record.arrears}`,
+    `  total_bill_amount: ${record.totalBillAmount}`,
+    `  status: "${record.status}"`,
+  ].join('\n');
+}
 
 interface ProbeEndpointResult {
   id: string;
@@ -60,6 +80,17 @@ export function PortalTestbedPanel({
     parsed: ParsedHtmlBill;
     record: BwssbBillRecord;
   } | null>(null);
+  const [copiedYamlTarget, setCopiedYamlTarget] = useState<'photo' | 'html' | null>(null);
+
+  const handleCopyImportYaml = async (record: BwssbBillRecord, target: 'photo' | 'html') => {
+    try {
+      await navigator.clipboard.writeText(buildImportBillYaml(record));
+      setCopiedYamlTarget(target);
+      setTimeout(() => setCopiedYamlTarget(null), 2000);
+    } catch {
+      // Clipboard fallback unavailable in restricted frames
+    }
+  };
 
   const runImageExtraction = async (payload: {
     useExampleAttachment?: boolean;
@@ -282,13 +313,29 @@ export function PortalTestbedPanel({
                       {extractedRecord.consumptionLitres.toLocaleString('en-IN')} L (₹{extractedRecord.totalBillAmount.toFixed(2)})
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onApplyRecord(extractedRecord)}
-                    className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                  >
-                    Apply Extracted Bill to Overview
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyImportYaml(extractedRecord, 'photo')}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      {copiedYamlTarget === 'photo' ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      )}
+                      <span>
+                        {copiedYamlTarget === 'photo' ? 'Copied YAML' : 'Copy bwssb.import_bill YAML'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onApplyRecord(extractedRecord)}
+                      className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    >
+                      Apply Extracted Bill to Overview
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs border border-slate-200 bg-slate-50 p-3 rounded-md">
@@ -576,13 +623,29 @@ export function PortalTestbedPanel({
                   {parsedResult.parsed.hasAspNetViewState ? 'Detected' : 'Not present'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => onApplyRecord(parsedResult.record)}
-                className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                Apply Parsed Bill to Overview
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyImportYaml(parsedResult.record, 'html')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  {copiedYamlTarget === 'html' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-slate-500" />
+                  )}
+                  <span>
+                    {copiedYamlTarget === 'html' ? 'Copied YAML' : 'Copy bwssb.import_bill YAML'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onApplyRecord(parsedResult.record)}
+                  className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  Apply Parsed Bill to Overview
+                </button>
+              </div>
             </div>
 
             <pre className="overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800">

@@ -13,17 +13,18 @@
       },
       "fallback": {
         "title": "BWSSB Quick Pay Check ({rr_numbers})",
-        "description": "Automatic Quick Pay check reported: {error_detail}\n\nKeep 'Save RR Number(s) & sync automatically' checked to finish adding your devices right away (they will update automatically or via bwssb.import_bill), or uncheck 'Verify SSL certificate' / enter a Relay URL and uncheck offline setup to re-test live now.",
+        "description": "Automatic Quick Pay check reported: {error_detail}\n\nKeep 'Save RR Number(s) & sync automatically' checked to finish setup right away — then use the local Webhook (/api/webhook/...) or bwssb.import_bill (SMS/receipt text) without login or CAPTCHA, OR supply an NPCI BBPS (BWSSB0000KAR01) / JSON Relay URL + Token below and uncheck offline setup to connect live now.",
         "data": {
-          "allow_offline_setup": "Save RR Number(s) & sync automatically in background",
+          "allow_offline_setup": "Save RR Number(s) & sync via Webhook / Import / Background",
           "verify_ssl": "Verify SSL certificate (.gov.in)",
-          "bridge_url": "Optional Relay / BBPS JSON URL"
+          "bridge_url": "Optional BBPS (BWSSB0000KAR01) / JSON Relay URL",
+          "bridge_token": "Optional BBPS / Relay API Token (Bearer / x-api-key)"
         }
       }
     },
     "error": {
       "invalid_rr_number": "Enter one or more valid BWSSB RR Numbers (5–14 alphanumeric characters with at least 4 digits, separated by commas).",
-      "invalid_auth": "Optional Relay / BBPS bridge rejected the token.",
+      "invalid_auth": "Optional BBPS / Relay bridge rejected the authentication token.",
       "otp_required": "BWSSB Sajala Quick Pay requested OTP/CAPTCHA verification for unattended lookup.",
       "cannot_connect": "Could not connect to BWSSB Quick Pay to fetch bill and meter reading details for this RR Number."
     },
@@ -34,14 +35,15 @@
   "options": {
     "step": {
       "init": {
-        "title": "Manage BWSSB Account IDs & Polling",
-        "description": "Add or remove comma-separated RR Numbers, adjust polling and SSL verification, or attach an optional Relay / BBPS URL.",
+        "title": "Manage BWSSB Account IDs & Sync Options",
+        "description": "Add or remove comma-separated RR Numbers, adjust polling and SSL verification, or attach an NPCI BBPS (BWSSB0000KAR01) / Relay URL and API token.",
         "data": {
           "rr_numbers": "BWSSB Account ID / RR Number(s)",
           "scan_interval_hours": "Polling Interval (Hours)",
           "high_usage_threshold_kl": "High Usage Alert Threshold (kL)",
           "verify_ssl": "Verify SSL certificate (.gov.in)",
-          "bridge_url": "Optional Relay / BBPS JSON URL"
+          "bridge_url": "Optional BBPS (BWSSB0000KAR01) / JSON Relay URL",
+          "bridge_token": "Optional BBPS / Relay API Token (Bearer / x-api-key)"
         }
       }
     },

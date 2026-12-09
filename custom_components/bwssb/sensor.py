@@ -196,13 +196,17 @@ class BwssbSyncStatusSensor(CoordinatorEntity[BwssbDataUpdateCoordinator], Senso
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         bill = self.coordinator.data.get(self._rr_number) if self.coordinator.data else None
+        webhook_path = f"/api/webhook/{self.coordinator.webhook_id}"
         return {
             "rr_number": self._rr_number,
             "last_sync_error": self.coordinator.last_sync_error,
             "data_source": bill.raw_source if bill else None,
+            "webhook_id": self.coordinator.webhook_id,
+            "webhook_path": webhook_path,
             "hint": (
-                "If Quick Pay requests mobile/email OTP, call service bwssb.import_bill "
-                "or configure an authenticated Relay URL under Integration Options."
+                "No-login sync methods: (1) POST SMS/email/JSON to webhook_path, "
+                "(2) call service bwssb.import_bill with raw_text or fields, or "
+                "(3) configure an NPCI BBPS (BWSSB0000KAR01) / JSON Relay URL in Integration Options."
             ),
         }
 
